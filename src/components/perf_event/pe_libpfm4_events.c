@@ -315,6 +315,24 @@ static struct native_event_t *allocate_native_event(
 		return NULL;
 	}
 
+	// If the event was already in the event table, then free the fields before overwriting them.
+	// Since they are pointers, this must be done to prevent unreachable memory.
+	if (event_num >= 0) {
+		free(ntv_evt->allocated_name);
+		ntv_evt->allocated_name = NULL;
+		free(ntv_evt->mask_string);
+		ntv_evt->mask_string = NULL;
+		free(ntv_evt->pmu);
+		ntv_evt->pmu = NULL;
+		free(ntv_evt->base_name);
+		ntv_evt->base_name = NULL;
+		free(ntv_evt->pmu_plus_name);
+		ntv_evt->pmu_plus_name = NULL;
+		free(ntv_evt->event_description);
+		ntv_evt->event_description = NULL;
+		free(ntv_evt->mask_description);
+		ntv_evt->mask_description = NULL;
+	}
 	ntv_evt->allocated_name=strdup(name);
 	ntv_evt->mask_string=strdup(masks);
 	ntv_evt->component=cidx;
