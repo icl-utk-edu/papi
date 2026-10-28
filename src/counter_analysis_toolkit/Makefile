@@ -1,7 +1,7 @@
 PAPIDIR?=${PAPI_DIR}
 USEMPI?=false
 LDFLAGS=-L$(PAPIDIR)/lib -lpapi -lm -lpthread -ldl -lrt
-INCFLAGS=-I$(PAPIDIR)/include
+INCFLAGS=-I$(PAPIDIR)/include -I${PWD}/..
 CFLAGS+=-g -Wall -Wextra
 OPT0=-O0
 OPT1=-O1
