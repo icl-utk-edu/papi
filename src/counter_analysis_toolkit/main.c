@@ -1116,16 +1116,16 @@ int parseArgs(int argc, char **argv, cat_params_t *params){
     }
 
     // Write output files in the user-specified directory.
-    dirlen = strlen(tmp);
-    params->outputdir = (char*)malloc((2+dirlen)*sizeof(char));
+    dirlen = strlen(tmp)+2; // Add 2 for trailing forward slash and null terminator.
+    params->outputdir = (char*)malloc(dirlen*sizeof(char));
 
     if (NULL == params->outputdir) {
         fprintf(stderr, "Failed to allocate memory.\n");
         return -1;
     }
 
-    len = snprintf( params->outputdir, 2+dirlen, "%s/", tmp);
-    if( len < 1+dirlen )
+    len = snprintf( params->outputdir, dirlen, "%s/", tmp);
+    if( len < 0 || len >= dirlen )
     {
         fprintf(stderr, "Problem with output directory name.\n");
         return -1;
