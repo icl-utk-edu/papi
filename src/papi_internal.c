@@ -1927,12 +1927,11 @@ _papi_hwi_read( hwd_context_t * context, EventSetInfo_t * ESI,
 			INTDBG( "value: %#llx\n", values[i] );
 		} else {			 /* If this is a derived event */
 			values[i] = handle_derived( &ESI->EventInfoArray[i], dp );
-#ifdef DEBUG
 			if ( values[i] < ( long long ) 0 ) {
-				INTDBG( "Derived Event is negative!!: %lld\n", values[i] );
+				INTDBG( "Derived Event is negative!!: %lld. Proceeding to zero the value.\n", values[i] );
+				values[i] = 0;
 			}
 			INTDBG( "derived value: %#llx \n", values[i] );
-#endif
 		}
 	}
 
