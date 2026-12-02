@@ -1911,6 +1911,7 @@ _papi_hwi_read( hwd_context_t * context, EventSetInfo_t * ESI,
 	   changed.
 	 */
 
+	int papi_errno = PAPI_OK;
 	for ( i = 0; i != ESI->NumberOfEvents; i++ ) {
 
 		index = ESI->EventInfoArray[i].pos[0];
@@ -1925,18 +1926,19 @@ _papi_hwi_read( hwd_context_t * context, EventSetInfo_t * ESI,
 		if ( ESI->EventInfoArray[i].derived == NOT_DERIVED ) {
 			values[i] = dp[index];
 			INTDBG( "value: %#llx\n", values[i] );
-		} else {			 /* If this is a derived event */
+		} else {                         /* If this is a derived event */
 			values[i] = handle_derived( &ESI->EventInfoArray[i], dp );
 			if ( values[i] < ( long long ) 0 ) {
-				INTDBG( "Derived Event is negative!!: %lld. Proceeding to zero the value.\n", values[i] );
+				INTDBG( "Derived event is negative!!: %lld. The value will be zeroed.\n", values[i] );
 				values[i] = 0;
+				papi_errno = PAPI_ECOUNT;
 			}
-			INTDBG( "derived value: %#llx \n", values[i] );
-		}
+			INTDBG( "value: %#llx\n", values[i] );
+                }
 	}
 
-	INTDBG("EXIT: PAPI_OK\n");
-	return PAPI_OK;
+	INTDBG("EXIT: %s\n", PAPI_strerror(papi_errno));
+	return papi_errno;
 }
 
 int
