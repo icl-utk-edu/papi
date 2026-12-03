@@ -6591,7 +6591,7 @@ if (test $rocm_found -eq 1 || test $rocp_sdk_found -eq 1); then
     if test "x$rocm_version" = "x"; then
         for root in $roc_active_roots
         do
-            version_header=`find $root -name rocm_version.h`
+            version_header=`find $root -name rocm_version.h | head -n 1`
             if test "x$version_header" != "x"; then
                 rocm_major=`grep "ROCM_VERSION_MAJOR" $version_header | awk '{print $3}'`
                 rocm_minor=`grep "ROCM_VERSION_MINOR" $version_header | awk '{print $3}'`
@@ -6735,7 +6735,7 @@ if (test $amd_smi_found -eq 1 || test $rocm_smi_found -eq 1); then
     if test "x$rocm_version" = "x"; then
         for root in $smi_active_roots
         do
-            version_header=`find $root -name rocm_version.h`
+            version_header=`find $root -name rocm_version.h | head -n 1`
             if test "x$version_header" != "x"; then
                 rocm_major=`grep "ROCM_VERSION_MAJOR" $version_header | awk '{print $3}'`
                 rocm_minor=`grep "ROCM_VERSION_MINOR" $version_header | awk '{print $3}'`
