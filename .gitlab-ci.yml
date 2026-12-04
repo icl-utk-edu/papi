@@ -3,7 +3,7 @@
 
 test-papi-job:
   script:
-    - echo "Test amd_smi" component
+    - echo Component test
   image: rocm/dev-ubuntu-24.04:7.2.4-complete
   tags:
     - amd-mi210
