@@ -8,15 +8,15 @@ gnu_compilers := gfortran%
 intel_compilers := ifort% ifx%
 nvidia_compilers := nvfortran% pgf%
 ifneq ($(filter $(cray_compilers), $(notdir $(F77))),)
-    F90FLAGS += $(FFLAGS) -ffree
+    F90FLAGS += $(FFLAGS) -ffree -m 3
 else ifneq ($(filter $(flang_compilers), $(notdir $(F77))),)
     F90FLAGS += $(FFLAGS) -ffree-form
 else ifneq ($(filter $(gnu_compilers), $(notdir $(F77))),)
-    F90FLAGS += $(FFLAGS) -ffree-form -ffree-line-length-none
+    F90FLAGS += $(FFLAGS) -ffree-form -ffree-line-length-none -Wall
 else ifneq ($(filter $(intel_compilers), $(notdir $(F77))),)
-    F90FLAGS += $(FFLAGS) -free
+    F90FLAGS += $(FFLAGS) -free -warn all
 else ifneq ($(filter $(nvidia_compilers), $(notdir $(F77))),)
-    F90FLAGS += $(FFLAGS) -Mfree
+    F90FLAGS += $(FFLAGS) -Mfree -Minform=warn
 endif
 F90 ?= $(F77)
 
@@ -168,7 +168,7 @@ prfx=Advanced_C+FORTRAN
 rcrd_prfx=Recorder
 
 lib/libXandria.so: $(prfx)/Xandria.F90
-	$(F90) -shared -Wall -fPIC $(F90FLAGS) $(INCLUDE) -o $@ $(SDE_F08_API) $<
+	$(F90) -shared -fPIC $(F90FLAGS) $(INCLUDE) -o $@ $(SDE_F08_API) $<
 
 lib/libGamum.so: $(prfx)/Gamum.c
 	$(CC) -shared -Wall -fPIC $(CFLAGS) $(INCLUDE) -o $@ $^
