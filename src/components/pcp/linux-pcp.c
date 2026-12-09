@@ -1878,8 +1878,7 @@ static int _pcp_ntv_code_to_info(unsigned int pcpIdx, PAPI_event_info_t *info)
 
       // Following is for debug purposes.
       if (0) {                                                          // Alternatively, show the details of the PCP units descriptor.
-         sprintf(unitStr, "[%u, %i, %u, %u, %i, %i, %i]",
-            pcp_event_info[pcpIdx].desc.units.pad,
+         sprintf(unitStr, "[%i, %u, %u, %i, %i, %i]",
             pcp_event_info[pcpIdx].desc.units.scaleCount,
             pcp_event_info[pcpIdx].desc.units.scaleTime,
             pcp_event_info[pcpIdx].desc.units.scaleSpace,
