@@ -566,7 +566,8 @@ _topdown_init_control_state(hwd_control_state_t *ctl)
 	struct perf_event_attr slots, metrics;
 	int slots_fd = -1;
 	int metrics_fd = -1;
-	void *slots_p, *metrics_p;
+	void *slots_p = MAP_FAILED;
+	void *metrics_p = MAP_FAILED;
 
 	// Set up slots
 	memset(&slots, 0, sizeof(slots));
@@ -585,7 +586,7 @@ _topdown_init_control_state(hwd_control_state_t *ctl)
 
 	// Memory mapping the fd to permit _rdpmc calls from userspace
 	slots_p = mmap(0, getpagesize(), PROT_READ, MAP_SHARED, slots_fd, 0);
-	if (slots_p == (void *) -1L)
+	if (slots_p == MAP_FAILED)
 	{
 		retval = PAPI_ENOMEM;
 		goto fn_fail;
@@ -608,7 +609,7 @@ _topdown_init_control_state(hwd_control_state_t *ctl)
 
 	// Memory mapping the fd to permit _rdpmc calls from userspace
 	metrics_p = mmap(0, getpagesize(), PROT_READ, MAP_SHARED, metrics_fd, 0);
-	if (metrics_p == (void *) -1L)
+	if (metrics_p == MAP_FAILED)
 	{
 		retval = PAPI_ENOMEM;
 		goto fn_fail;
@@ -616,18 +617,18 @@ _topdown_init_control_state(hwd_control_state_t *ctl)
 
 	// We set up with no errors, so fill out the control state
 	control->slots_fd = slots_fd;
-	control->slots_p;
+	control->slots_p = slots_p;
 	control->metrics_fd = metrics_fd;
-	control->metrics_p;
+	control->metrics_p = metrics_p;
 
 fn_exit:
 	return retval;
 
 fn_fail:
 	// We need to close & free whatever we opened and allocated
-	if (slots_p != NULL)
+	if (slots_p != MAP_FAILED)
 		munmap(slots_p, getpagesize());
-	if (metrics_p != NULL)
+	if (metrics_p != MAP_FAILED)
 		munmap(metrics_p, getpagesize());
 	if (slots_fd >= 0)
 		close(slots_fd);
