@@ -634,6 +634,10 @@ fn_fail:
 		close(slots_fd);
 	if (metrics_fd >= 0)
 		close(metrics_fd);
+	control->slots_fd = -1;
+	control->slots_p = MAP_FAILED;
+	control->metrics_fd = -1;
+	control->metrics_p = MAP_FAILED;
 	goto fn_exit;
 }
 
@@ -818,6 +822,29 @@ _topdown_stop(hwd_context_t *ctx, hwd_control_state_t *ctl)
 }
 
 static int
+_topdown_cleanup_eventset(hwd_control_state_t *ctl)
+{
+	_topdown_control_state_t *control = (_topdown_control_state_t *)ctl;
+
+	// Release what _topdown_init_control_state acquired. This used to
+	// happen in _topdown_stop, which broke PAPI_read and restarting.
+	if (control->slots_p != MAP_FAILED && control->slots_p != NULL)
+		munmap(control->slots_p, getpagesize());
+	control->slots_p = MAP_FAILED;
+	if (control->metrics_p != MAP_FAILED && control->metrics_p != NULL)
+		munmap(control->metrics_p, getpagesize());
+	control->metrics_p = MAP_FAILED;
+	if (control->metrics_fd >= 0)
+		close(control->metrics_fd);
+	control->metrics_fd = -1;
+	if (control->slots_fd >= 0)
+		close(control->slots_fd);
+	control->slots_fd = -1;
+
+	return PAPI_OK;
+}
+
+static int
 _topdown_shutdown_component(void)
 {
 	/* Free anything we allocated */
@@ -968,6 +995,7 @@ papi_vector_t _topdown_vector = {
 	/* Used for general PAPI interactions */
 	.start = _topdown_start,
 	.stop = _topdown_stop,
+	.cleanup_eventset = _topdown_cleanup_eventset,
 	.read = _topdown_read,
 	.reset = _topdown_reset,
 	.init_component = _topdown_init_component,
