@@ -709,16 +709,30 @@ int _wrapper_perf_event_ioc_enable(_topdown_control_state_t *control)
         int retval = ioctl(control->slots_fd, PERF_EVENT_IOC_ENABLE, 0);
         if (retval != PAPI_OK) {
 		SUBDBG("Enabling control->slots_fd failed.\n");
-                return retval;
+                return PAPI_ESYS;
         }
 
         retval = ioctl(control->metrics_fd, PERF_EVENT_IOC_ENABLE, 0);
         if (retval != PAPI_OK) {
 		SUBDBG("Enabling control->metrics_fd failed.\n");
-                return retval;
+                return PAPI_ESYS;
         }
 
         return PAPI_OK;
+}
+
+static int
+_wrapper_perf_event_ioc_disable(_topdown_control_state_t *control)
+{
+        // slots_fd is defined as the group leader in _topdown_init_control_state;
+        // therefore, disabling slots_fd will disable the entire group.
+	int retval = ioctl(control->slots_fd, PERF_EVENT_IOC_DISABLE, 0);
+	if (retval != 0) {
+		SUBDBG("Disabling the entire event group failed.\n");
+		return PAPI_ESYS;
+	}
+
+	return PAPI_OK;
 }
 
 static int
@@ -726,19 +740,16 @@ _topdown_start(hwd_context_t *ctx, hwd_control_state_t *ctl)
 {
 	(void)ctx;
 	_topdown_control_state_t *control = (_topdown_control_state_t *)ctl;
+	int retval = _wrapper_perf_event_ioc_enable(control);
 
-        // Reset counters to maintain precision.
-        int retval = _wrapper_perf_event_ioc_reset(control);
-        if (retval != PAPI_OK) {
-                return retval;
-        }
+	// Enable first so the reset clears the values the kernel restored
+	// from the previous measurement.
+	if (retval == PAPI_OK)
+		retval = _wrapper_perf_event_ioc_reset(control);
+	if (retval != PAPI_OK)
+		_wrapper_perf_event_ioc_disable(control);
 
-	retval = _wrapper_perf_event_ioc_enable(control);
-	if (retval != PAPI_OK) {
-		return retval;
-	}
-
-	return PAPI_OK;
+	return retval;
 }
 
 static int
@@ -808,17 +819,7 @@ static int
 _topdown_stop(hwd_context_t *ctx, hwd_control_state_t *ctl)
 {
 	(void)ctx;
-	_topdown_control_state_t *control = (_topdown_control_state_t *)ctl;
-
-        // slots_fd is defined as the group leader in _topdown_init_control_state;
-        // therefore, disabling slots_fd will disable the entire group.
-	int retval = ioctl(control->slots_fd, PERF_EVENT_IOC_DISABLE, 0);
-	if (retval != 0) {
-		SUBDBG("Disabling the entire event group failed.\n");
-		return PAPI_ESYS;
-	}
-
-	return PAPI_OK;
+	return _wrapper_perf_event_ioc_disable((_topdown_control_state_t *)ctl);
 }
 
 static int
