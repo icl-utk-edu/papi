@@ -3373,7 +3373,7 @@ fi
 # Used in later checks to set compiler specific options
 if `$CC --version 2>&1 | grep '^ncc (NCC)' >/dev/null 2>&1` ; then
 	CC_COMMON_NAME="ncc"
-elif `$CC -V 2>&1 | grep '^Intel(R) C' >/dev/null 2>&1` ; then
+elif `$CC -V 2>&1 | grep -E 'Intel\(R\) C|Intel\(R\) oneAPI' >/dev/null 2>&1` ; then
   CC_COMMON_NAME="icc"
   if test "$MPICC" = "mpicc"; then
     # Check if mpiicc is available
