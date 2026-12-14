@@ -721,11 +721,15 @@ int _wrapper_perf_event_ioc_enable(_topdown_control_state_t *control)
         return PAPI_OK;
 }
 
+/**@class _wrapper_perf_event_ioc_disable
+ * @brief Disable the events.
+ *
+ *        NOTE: slots_fd is defined as the group leader in _topdown_init_control_state;
+ *        therefore, disabling slots_fd will disable the entire group.
+*/
 static int
 _wrapper_perf_event_ioc_disable(_topdown_control_state_t *control)
 {
-        // slots_fd is defined as the group leader in _topdown_init_control_state;
-        // therefore, disabling slots_fd will disable the entire group.
 	int retval = ioctl(control->slots_fd, PERF_EVENT_IOC_DISABLE, 0);
 	if (retval != 0) {
 		SUBDBG("Disabling the entire event group failed.\n");
@@ -819,7 +823,14 @@ static int
 _topdown_stop(hwd_context_t *ctx, hwd_control_state_t *ctl)
 {
 	(void)ctx;
-	return _wrapper_perf_event_ioc_disable((_topdown_control_state_t *)ctl);
+	_topdown_control_state_t *control = (_topdown_control_state_t *)ctl;
+
+	int retval = _wrapper_perf_event_ioc_disable(control);
+	if (retval != PAPI_OK) {
+		return retval;
+	}
+
+	return PAPI_OK;
 }
 
 static int
@@ -829,10 +840,10 @@ _topdown_cleanup_eventset(hwd_control_state_t *ctl)
 
 	// Release what _topdown_init_control_state acquired. This used to
 	// happen in _topdown_stop, which broke PAPI_read and restarting.
-	if (control->slots_p != MAP_FAILED && control->slots_p != NULL)
+	if (control->slots_p != MAP_FAILED)
 		munmap(control->slots_p, getpagesize());
 	control->slots_p = MAP_FAILED;
-	if (control->metrics_p != MAP_FAILED && control->metrics_p != NULL)
+	if (control->metrics_p != MAP_FAILED)
 		munmap(control->metrics_p, getpagesize());
 	control->metrics_p = MAP_FAILED;
 	if (control->metrics_fd >= 0)
