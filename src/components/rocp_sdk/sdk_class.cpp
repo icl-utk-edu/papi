@@ -948,14 +948,29 @@ build_event_info_from_name(std::string event_name, event_instance_info_t *ev_ins
         if( qual_name.compare("device") == 0 ){
             // We use the most significant bit to designate the presence of the "device" qualifier.
             qualifiers_present |= (1 << base_event_info.dim_info.size());
-            device_qualifier_value = qual_val;
+
+            int valid_device_id = 0;
+            for( auto &agent : gpu_agents ){
+                if( qual_val == agent.second->logical_node_type_id ) {
+                    valid_device_id = 1;
+                    break;
+                }
+            }
+
+            // Ensure that device qualifier value corresponds to a real device.
+            if( valid_device_id ) {
+                device_qualifier_value = qual_val;
+            }else{
+                SUBDBG("Value %d of qualifier '%s' is not a valid device index.\n", qual_val, qual_name.c_str());
+                return PAPI_ENOEVNT;
+            }
         }else{
             int qual_i = 0;
             // Make sure that the qualifier name corresponds to one of the known dimensions of this event.
             for( const auto & dim : base_event_info.dim_info ){
                 if( qual_name.compare(dim.name) == 0 ){
                     // Make sure that the qualifier value is within the proper range.
-                    if( qual_val >= dim.instance_size ){
+                    if( qual_val < 0 || qual_val >= dim.instance_size ){
                         return PAPI_ENOEVNT;
                     }
                     dim_instances.emplace_back( std::make_pair(dim.id, qual_val) );
