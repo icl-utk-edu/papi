@@ -2,9 +2,9 @@
  * Check that PAPI_read keeps the EventSet usable, that PAPI_reset starts a
  * new measurement interval, and that PAPI_start after PAPI_stop does too.
  *
- * Two phases with different profiles are used: a compute loop (mostly
- * Retiring) and a random pointer chase over a buffer larger than the LLC
- * (mostly Backend Bound).
+ * Two phases with different profiles are used: a compute loop (part
+ * Retiring, part Backend Bound) and a random pointer chase over a buffer
+ * larger than the LLC (almost entirely Backend Bound).
  *
  * References, each from a new EventSet:
  *   start, chase, stop                      -> chase reference
@@ -32,6 +32,14 @@
 
 #define NUM_EVENTS 2
 
+#define PAPI_CALL(call)                                                        \
+do {                                                                           \
+    int _status = call;                                                        \
+    if (_status != PAPI_OK) {                                                  \
+        test_fail(__FILE__, __LINE__, #call, _status);                         \
+    }                                                                          \
+} while (0)
+
 static const char *names[NUM_EVENTS] = {
 	"topdown:::TOPDOWN_RETIRING_PERC",
 	"topdown:::TOPDOWN_BE_BOUND_PERC",
@@ -53,6 +61,13 @@ static void __attribute__((optimize("O0"))) fib(long n)
 	sink = (size_t)a;
 }
 
+/* Registered with atexit, because test_fail, test_skip and test_pass exit */
+static void free_chain(void)
+{
+	free(chain);
+	chain = NULL;
+}
+
 static void build_chain(void)
 {
 	size_t i, j, tmp;
@@ -60,6 +75,11 @@ static void build_chain(void)
 	chain = malloc(CHASE_ENTRIES * sizeof(*chain));
 	if (chain == NULL)
 		test_skip(__FILE__, __LINE__, "Not enough memory for the pointer chase", 0);
+	if (atexit(free_chain) != 0)
+	{
+		free_chain();
+		test_fail(__FILE__, __LINE__, "atexit", 0);
+	}
 
 	/* Sattolo's algorithm: one random cycle through every entry */
 	for (i = 0; i < CHASE_ENTRIES; i++)
@@ -87,58 +107,35 @@ static void chase(void)
 /* Run the compute loop for about as long as the chase took */
 static void compute(void)
 {
+	long iterations = 100000;
 	long long t0 = PAPI_get_real_usec();
 	do
-		fib(100000);
+		fib(iterations);
 	while (PAPI_get_real_usec() - t0 < chase_usec);
-}
-
-static void to_perc(const long long *raw, double *out)
-{
-	int i;
-	for (i = 0; i < NUM_EVENTS; i++)
-		memcpy(&out[i], &raw[i], sizeof(double));
-}
-
-static void check(int ret, const char *what)
-{
-	if (ret != PAPI_OK)
-		test_fail(__FILE__, __LINE__, what, ret);
-}
-
-static int new_eventset(void)
-{
-	int i, ret, es = PAPI_NULL;
-
-	check(PAPI_create_eventset(&es), "PAPI_create_eventset");
-	for (i = 0; i < NUM_EVENTS; i++)
-	{
-		ret = PAPI_add_named_event(es, names[i]);
-		if (ret != PAPI_OK)
-			test_skip(__FILE__, __LINE__, names[i], ret);
-	}
-	return es;
-}
-
-static void free_eventset(int *es)
-{
-	check(PAPI_cleanup_eventset(*es), "PAPI_cleanup_eventset");
-	check(PAPI_destroy_eventset(es), "PAPI_destroy_eventset");
 }
 
 static int count_perf_event_fds(void)
 {
-	DIR *fds = opendir("/proc/self/fd");
 	struct dirent *entry;
 	int count = 0;
 	char target[sizeof("anon_inode:[perf_event]")];
 
+	DIR *fds = opendir("/proc/self/fd");
 	if (fds == NULL)
 		test_skip(__FILE__, __LINE__, "Cannot inspect /proc/self/fd", 0);
 
 	while ((entry = readdir(fds)) != NULL)
 	{
+		/* "." and ".." are directories, so readlinkat fails on them */
+		if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0)
+			continue;
+
 		ssize_t length = readlinkat(dirfd(fds), entry->d_name, target, sizeof(target));
+		if (length == -1)
+		{
+			closedir(fds);
+			test_fail(__FILE__, __LINE__, "readlinkat", PAPI_ESYS);
+		}
 		if (length == (ssize_t)(sizeof(target) - 1) &&
 		    memcmp(target, "anon_inode:[perf_event]", length) == 0)
 			count++;
@@ -152,20 +149,25 @@ static int count_perf_event_fds(void)
 static void check_descriptor_lifetime(void)
 {
 	int initial = count_perf_event_fds();
-	int es = new_eventset();
+	int i, es = PAPI_NULL;
 	long long raw[NUM_EVENTS];
 
-	check(PAPI_start(es), "PAPI_start");
+	PAPI_CALL(PAPI_create_eventset(&es));
+	for (i = 0; i < NUM_EVENTS; i++)
+		PAPI_CALL(PAPI_add_named_event(es, names[i]));
+
+	PAPI_CALL(PAPI_start(es));
 	int active = count_perf_event_fds();
 	if (active != initial + 2)
 		test_fail(__FILE__, __LINE__, "TopDown did not open SLOTS and PERF_METRICS", 0);
-	check(PAPI_read(es, raw), "PAPI_read");
+	PAPI_CALL(PAPI_read(es, raw));
 	if (count_perf_event_fds() != active)
 		test_fail(__FILE__, __LINE__, "PAPI_read closed TopDown descriptors", 0);
-	check(PAPI_stop(es, raw), "PAPI_stop");
+	PAPI_CALL(PAPI_stop(es, raw));
 	if (count_perf_event_fds() != active)
 		test_fail(__FILE__, __LINE__, "PAPI_stop closed TopDown descriptors", 0);
-	free_eventset(&es);
+	PAPI_CALL(PAPI_cleanup_eventset(es));
+	PAPI_CALL(PAPI_destroy_eventset(&es));
 	if (count_perf_event_fds() != initial)
 		test_fail(__FILE__, __LINE__, "EventSet cleanup leaked TopDown descriptors", 0);
 }
@@ -190,43 +192,62 @@ static void expect(const double *got, const double *ref, const double *other,
 
 int main(int argc, char **argv)
 {
-	int quiet, es;
+	int i, quiet, retval, cid, es = PAPI_NULL;
+	const PAPI_component_info_t *cmpinfo;
 	long long raw[NUM_EVENTS];
 	double chase_ref[NUM_EVENTS], comp_ref[NUM_EVENTS];
 	double chase_restart[NUM_EVENTS], comp_reset[NUM_EVENTS];
 
 	quiet = tests_quiet(argc, argv);
 
-	if (PAPI_library_init(PAPI_VER_CURRENT) != PAPI_VER_CURRENT)
-		test_fail(__FILE__, __LINE__, "PAPI_library_init", 0);
+	retval = PAPI_library_init(PAPI_VER_CURRENT);
+	if (retval != PAPI_VER_CURRENT)
+		test_fail(__FILE__, __LINE__, "PAPI_library_init", retval);
+
+	/* Skip only if this machine has no usable topdown component. Once it is
+	 * there, every PAPI call has to succeed. */
+	cid = PAPI_get_component_index("topdown");
+	if (cid < 0)
+		test_skip(__FILE__, __LINE__, "Topdown component not found", cid);
+	cmpinfo = PAPI_get_component_info(cid);
+	if (cmpinfo == NULL)
+		test_fail(__FILE__, __LINE__, "PAPI_get_component_info", 0);
+	if (cmpinfo->disabled)
+		test_skip(__FILE__, __LINE__, "Topdown component is disabled", cmpinfo->disabled);
 
 	check_descriptor_lifetime();
 	build_chain();
 
-	es = new_eventset();
-	check(PAPI_start(es), "PAPI_start");
+	PAPI_CALL(PAPI_create_eventset(&es));
+	for (i = 0; i < NUM_EVENTS; i++)
+		PAPI_CALL(PAPI_add_named_event(es, names[i]));
+	PAPI_CALL(PAPI_start(es));
 	chase();
-	check(PAPI_stop(es, raw), "PAPI_stop");
-	to_perc(raw, chase_ref);
-	free_eventset(&es);
+	PAPI_CALL(PAPI_stop(es, raw));
+	memcpy(chase_ref, raw, NUM_EVENTS * sizeof(double));
+	PAPI_CALL(PAPI_cleanup_eventset(es));
+	PAPI_CALL(PAPI_destroy_eventset(&es));
 
-	es = new_eventset();
-	check(PAPI_start(es), "PAPI_start");
+	PAPI_CALL(PAPI_create_eventset(&es));
+	for (i = 0; i < NUM_EVENTS; i++)
+		PAPI_CALL(PAPI_add_named_event(es, names[i]));
+	PAPI_CALL(PAPI_start(es));
 	compute();
-	check(PAPI_stop(es, raw), "PAPI_stop");
-	to_perc(raw, comp_ref);
+	PAPI_CALL(PAPI_stop(es, raw));
+	memcpy(comp_ref, raw, NUM_EVENTS * sizeof(double));
 
-	check(PAPI_start(es), "PAPI_start after PAPI_stop");
+	PAPI_CALL(PAPI_start(es));
 	chase();
-	check(PAPI_read(es, raw), "PAPI_read");
-	to_perc(raw, chase_restart);
+	PAPI_CALL(PAPI_read(es, raw));
+	memcpy(chase_restart, raw, NUM_EVENTS * sizeof(double));
 
-	check(PAPI_reset(es), "PAPI_reset");
+	PAPI_CALL(PAPI_reset(es));
 	compute();
-	check(PAPI_read(es, raw), "PAPI_read after PAPI_reset");
-	to_perc(raw, comp_reset);
-	check(PAPI_stop(es, raw), "PAPI_stop");
-	free_eventset(&es);
+	PAPI_CALL(PAPI_read(es, raw));
+	memcpy(comp_reset, raw, NUM_EVENTS * sizeof(double));
+	PAPI_CALL(PAPI_stop(es, raw));
+	PAPI_CALL(PAPI_cleanup_eventset(es));
+	PAPI_CALL(PAPI_destroy_eventset(&es));
 
 	if (!quiet)
 	{
@@ -238,18 +259,14 @@ int main(int argc, char **argv)
 	}
 
 	if (comp_ref[0] - chase_ref[0] < 10.0)
-	{
-		free(chain);
 		test_skip(__FILE__, __LINE__,
 			"Compute and chase phases are too similar to check restart and reset", 0);
-	}
 
 	expect(chase_restart, chase_ref, comp_ref,
 		"PAPI_start after PAPI_stop did not start a new measurement interval");
 	expect(comp_reset, comp_ref, chase_ref,
 		"PAPI_reset did not start a new measurement interval");
 
-	free(chain);
 	test_pass(__FILE__);
 	return 0;
 }
