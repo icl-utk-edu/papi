@@ -1740,7 +1740,7 @@ if (test $rocm_found -eq 1 || test $rocp_sdk_found -eq 1); then
     for root in $roc_active_roots
     do
         if test "x$root" != "x"; then
-            for probe in "$root/.info/version" "$root/../.info/version" "$root/version.txt"
+            for probe in "$root/../.info/version" "$root/.info/version" "$root/version.txt"
             do
                 if test -f "$probe"; then
                     # Whenever else a version is found, we compare it to the previous one.
@@ -1884,7 +1884,7 @@ if (test $amd_smi_found -eq 1 || test $rocm_smi_found -eq 1); then
     for root in $smi_active_roots
     do
         if test "x$root" != "x"; then
-            for probe in "$root/.info/version" "$root/../.info/version" "$root/version.txt"
+            for probe in "$root/../.info/version" "$root/.info/version" "$root/version.txt"
             do
                 if test -f "$probe"; then
                     # Whenever else a version is found, we compare it to the previous one.
