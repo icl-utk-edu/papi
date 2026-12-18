@@ -941,7 +941,20 @@ build_event_info_from_name(std::string event_name, event_instance_info_t *ev_ins
         }
 
         std::string qual_name = qual.substr(0, pos-0);
-        int qual_val = std::stoi( qual.substr(pos+1) );
+
+        std::string qual_val_str = qual.substr(pos+1);
+        int qual_val;
+        try {
+            size_t qualLength = 0;
+            qual_val = std::stoi( qual_val_str, &qualLength );
+            // Disallow strings containing non-digit characters, even if it starts with valid digit (ex. 1abc).
+            if( qualLength != qual_val_str.size() ) {
+                return PAPI_ENOEVNT;
+            }
+        // Catch the exception cases.
+        } catch( const std::exception & ) {
+            return PAPI_ENOEVNT;
+        }
 
         // The "device" qualifier does not appear as a rocprofiler-sdk dimension.
         // It comes from us (the PAPI component), so it needs special treatment.
