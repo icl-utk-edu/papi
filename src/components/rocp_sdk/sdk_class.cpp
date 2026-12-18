@@ -941,7 +941,30 @@ build_event_info_from_name(std::string event_name, event_instance_info_t *ev_ins
         }
 
         std::string qual_name = qual.substr(0, pos-0);
-        int qual_val = std::stoi( qual.substr(pos+1) );
+        std::string qual_val_str = qual.substr(pos+1);
+
+        int qual_val;
+        size_t qualLength = 0;
+
+        // Catch the exception cases.
+        try {
+            qual_val = std::stoi( qual_val_str, &qualLength );
+        } catch( const std::invalid_argument & ) {
+            SUBDBG("Value of qualifer '%s' contains non-numeric characters.\n", qual_name.c_str());
+            return PAPI_ENOEVNT;
+        } catch( const std::out_of_range & ) {
+            SUBDBG("Value of qualifer '%s' is too large.\n", qual_name.c_str());
+            return PAPI_ENOEVNT;
+        } catch( const std::exception &e ) {
+            SUBDBG("Error using %s with qualifer '%s'.\n", e.what(), qual_name.c_str());
+            return PAPI_ENOEVNT;
+        }
+
+        // Disallow strings containing non-numeric characters, even if it starts with valid digit (ex. 1abc).
+        if( qualLength != qual_val_str.size() ) {
+            SUBDBG("Value of qualifer '%s' contains trailing non-numeric characters.\n", qual_name.c_str());
+            return PAPI_ENOEVNT;
+        }
 
         // The "device" qualifier does not appear as a rocprofiler-sdk dimension.
         // It comes from us (the PAPI component), so it needs special treatment.
