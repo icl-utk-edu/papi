@@ -2104,6 +2104,36 @@ determine_cuda_component_to_configure() {
     fi
 }
 
+case "$components" in
+    # --with-components contains cuda.
+    *cuda*)
+        # --with-components contains cuda_range.
+        case "$components" in
+            *cuda_range*)
+            old_ifs=$IFS
+            IFS="|"
+            set -- $(determine_cuda_component_to_configure)
+            selected_cuda_component="$1"
+            cuda_component_configure_message="$2"
+            IFS=$old_ifs
+
+            filtered_components=""
+            for comp in $components
+            do
+                if test "$comp" = "cuda_range" && test "$selected_cuda_component" = "cuda"; then
+                    continue
+                fi
+                if test "$comp" = "cuda" && test "$selected_cuda_component" = "cuda_range"; then
+                    continue
+                fi
+                filtered_components="$filtered_components $comp"
+            done
+            components=`echo $filtered_components`
+            ;;
+        esac
+    ;;
+esac
+
 AS_IF([test "x$enable_sysdetect" = "xyes" && test "x$perf_events" != "xno"], [components="$components sysdetect"], [])
 
 AS_IF([test "x$components" != "x"], [AC_MSG_RESULT($components)], [AC_MSG_RESULT(No components configured)])
@@ -2474,6 +2504,10 @@ AC_MSG_NOTICE($FILENAME will be included in the generated Makefile)
 AC_CONFIG_FILES([Makefile papi.pc])
 AC_CONFIG_FILES([components/Makefile_comp_tests.target testlib/Makefile.target utils/Makefile.target ctests/Makefile.target ftests/Makefile.target validation_tests/Makefile.target])
 AC_OUTPUT
+
+if test "x$cuda_component_configure_message" != "x"; then
+    AC_MSG_WARN($cuda_component_configure_message)
+fi
 
 if test "x$warn_inconsistent_rocm" != "x"; then
   AC_MSG_WARN($warn_inconsistent_rocm)
