@@ -2104,36 +2104,39 @@ determine_cuda_component_to_configure() {
     fi
 }
 
-case "$components" in
-    # --with-components contains cuda.
-    *cuda*)
-        # --with-components contains cuda_range.
-        case "$components" in
-            *cuda_range*)
-            warn_cuda_and_cuda_range_components_configured="The cuda and cuda_range components cannot be configured together."
-            old_ifs=$IFS
-            IFS="|"
-            set -- $(determine_cuda_component_to_configure)
-            selected_cuda_component="$1"
-            selected_cuda_component_message="$2"
-            IFS=$old_ifs
+cuda_found=0
+cuda_range_found=0
+for comp in $components; do
+  # Check for the cuda component.
+  if test "x$comp" = "xcuda"; then
+    cuda_found=1
+  elif test "x$comp" = "xcuda_range"; then
+    cuda_range_found=1
+  fi
+done
 
-            filtered_components=""
-            for comp in $components
-            do
-                if test "$comp" = "cuda_range" && test "$selected_cuda_component" = "cuda"; then
-                    continue
-                fi
-                if test "$comp" = "cuda" && test "$selected_cuda_component" = "cuda_range"; then
-                    continue
-                fi
-                filtered_components="$filtered_components $comp"
-            done
-            components=`echo $filtered_components`
-            ;;
-        esac
-    ;;
-esac
+if test $cuda_found -eq 1 && test $cuda_range_found -eq 1; then
+    warn_cuda_and_cuda_range_components_configured="The cuda and cuda_range components cannot be configured together."
+    old_ifs=$IFS
+    IFS="|"
+    set -- $(determine_cuda_component_to_configure)
+    selected_cuda_component="$1"
+    selected_cuda_component_message="$2"
+    IFS=$old_ifs
+
+    filtered_components=""
+    for comp in $components
+    do
+        if test "$comp" = "cuda_range" && test "$selected_cuda_component" = "cuda"; then
+            continue
+        fi
+        if test "$comp" = "cuda" && test "$selected_cuda_component" = "cuda_range"; then
+            continue
+        fi
+        filtered_components="$filtered_components $comp"
+    done
+    components=`echo $filtered_components`
+fi
 
 AS_IF([test "x$enable_sysdetect" = "xyes" && test "x$perf_events" != "xno"], [components="$components sysdetect"], [])
 
