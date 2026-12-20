@@ -127,7 +127,11 @@ cudaRuntimeGetVersion_t cudaRuntimeGetVersionPtr;
 // CUDA Driver API.
  typedef CUresult (*cuInit_t) (unsigned int flags);
 cuInit_t cuInitPtr;
+#if CUDART_VERSION >= 13000
 typedef CUresult ( *cuCtxCreate_t ) (CUcontext* pctx, CUctxCreateParams* ctxCreateParams, unsigned int  flags, CUdevice dev);
+#else
+typedef CUresult ( *cuCtxCreate_t ) (CUcontext* pctx, unsigned int  flags, CUdevice dev);
+#endif
 cuCtxCreate_t cuCtxCreatePtr;
 typedef CUresult ( *cuCtxDestroy_t ) (CUcontext ctx);
 cuCtxDestroy_t cuCtxDestroyPtr;
@@ -137,8 +141,8 @@ typedef CUresult ( *cuCtxPopCurrent_t ) (CUcontext *pctx);
 cuCtxPopCurrent_t cuCtxPopCurrentPtr;
 typedef CUresult ( *cuCtxPushCurrent_t ) (CUcontext ctx);
 cuCtxPushCurrent_t cuCtxPushCurrentPtr;
-typedef CUresult ( *cuCtxGetDevice_v2_t ) (CUdevice *device, CUcontext ctx);
-cuCtxGetDevice_v2_t cuCtxGetDevice_v2Ptr;
+typedef CUresult ( *cuCtxGetDevice_t ) (CUdevice *device);
+cuCtxGetDevice_t cuCtxGetDevicePtr;
 
 // CUDA driver, runtime, and CUPTI handles for dlsym.
 void *dl_driver_handle = NULL;
@@ -321,12 +325,16 @@ int load_cuda_driver_function_pointers(void)
 
   load_functions:
     ASSIGN_AND_CHECK_DLSYM_API_CALL(cuInitPtr, cuInit_t, dl_driver_handle, "cuInit");
+    #if CUDART_VERSION >= 13000
     ASSIGN_AND_CHECK_DLSYM_API_CALL(cuCtxCreatePtr, cuCtxCreate_t, dl_driver_handle, "cuCtxCreate_v4");
+    #else
+    ASSIGN_AND_CHECK_DLSYM_API_CALL(cuCtxCreatePtr, cuCtxCreate_t, dl_driver_handle, "cuCtxCreate");
+    #endif
     ASSIGN_AND_CHECK_DLSYM_API_CALL(cuCtxDestroyPtr, cuCtxDestroy_t, dl_driver_handle, "cuCtxDestroy");
     ASSIGN_AND_CHECK_DLSYM_API_CALL(cuCtxGetCurrentPtr, cuCtxGetCurrent_t, dl_driver_handle, "cuCtxGetCurrent");
     ASSIGN_AND_CHECK_DLSYM_API_CALL(cuCtxPopCurrentPtr, cuCtxPopCurrent_t, dl_driver_handle, "cuCtxPopCurrent");
     ASSIGN_AND_CHECK_DLSYM_API_CALL(cuCtxPushCurrentPtr, cuCtxPushCurrent_t, dl_driver_handle, "cuCtxPushCurrent");
-    ASSIGN_AND_CHECK_DLSYM_API_CALL(cuCtxGetDevice_v2Ptr, cuCtxGetDevice_v2_t, dl_driver_handle, "cuCtxGetDevice_v2");
+    ASSIGN_AND_CHECK_DLSYM_API_CALL(cuCtxGetDevicePtr, cuCtxGetDevice_t, dl_driver_handle, "cuCtxGetDevice");
 
     return PAPI_OK;
 }
@@ -349,7 +357,7 @@ void unload_cuda_driver_function_pointers(void)
     cuCtxGetCurrentPtr   = nullptr;
     cuCtxPopCurrentPtr   = nullptr;
     cuCtxPushCurrentPtr  = nullptr;
-    cuCtxGetDevice_v2Ptr = nullptr;
+    cuCtxGetDevicePtr    = nullptr;
     cuInitPtr            = nullptr;
 
     return;
@@ -636,6 +644,9 @@ public:
     // Getters.
     bool get_all_passes_submitted(void); 
 
+    int push_context(void);
+    int pop_context(void);
+
     // Member functions for metric enumeration and metric metadata.
     int base_metrics(size_t metric_type, const char ***base_metric_names, size_t &number_of_base_metrics);
     int sub_metrics(size_t metric_type, const char *base_metric_name, const char ***sub_metric_names, size_t &number_of_sub_metrics);
@@ -663,6 +674,20 @@ public:
     int host_deinitialize(void);
     void destroy_context(void);
 };
+
+inline int CuptiProfile::push_context(void)
+{
+    CHECK_DRIVER_API_CALL( cuCtxPushCurrentPtr(m_context) );
+
+    return PAPI_OK;
+}
+
+inline int CuptiProfile::pop_context(void)
+{
+    CHECK_DRIVER_API_CALL( cuCtxPopCurrentPtr(&m_context) );
+
+    return PAPI_OK;
+}
 
 /**
  * @brief CuptiProfile constructor. Sets the private member variables
@@ -1465,7 +1490,11 @@ int enumerate_and_collect_metrics_per_device(int device_count)
         if (cached_device_metrics.count(chip_name) == 0) {
             CUcontext context;
             unsigned int flags = 0;
+            #if CUDART_VERSION >= 13000
             CHECK_DRIVER_API_CALL( cuCtxCreatePtr(&context, (CUctxCreateParams*)0, flags, device_index) );
+            #else
+            CHECK_DRIVER_API_CALL( cuCtxCreatePtr(&context, flags, device_index) );
+            #endif
 
             CuptiProfile profile = CuptiProfile(context, true);
 
@@ -1475,77 +1504,43 @@ int enumerate_and_collect_metrics_per_device(int device_count)
 
             CHECK_INTERNAL_FUNC_CALL( profile.host_initialize() );
 
+            // Enumerate through all CUpti_MetricType's: CUPTI_METRIC_TYPE_COUNTER, CUPTI_METRIC_TYPE_RATIO,
+            // and CUPTI_METRIC_TYPE_THROUGHPUT.
             for (size_t metric_type = 0; metric_type < CUPTI_METRIC_TYPE__COUNT; metric_type++) {
                 const char **base_metric_names = nullptr;
                 size_t number_of_base_metrics = 0;
                 CHECK_INTERNAL_FUNC_CALL( profile.base_metrics(metric_type, &base_metric_names, number_of_base_metrics) );
 
+                // Enumerate through all the base metric names for a CUpti_MetricType.
                 for (size_t base_metric_index = 0; base_metric_index < number_of_base_metrics; base_metric_index++) {
-                    std::string base_metric_name = base_metric_names[base_metric_index];
-                    cupti_metrics[base_metric_name].name_id = cupti_metrics.size();
-                    cupti_metrics[base_metric_name].cupti_metric_type = (CUpti_MetricType) metric_type;
-                    cupti_metrics[base_metric_name].device_ids.push_back(std::to_string(device_index));
-
-                    const char **sub_metric_names = nullptr;
-                    size_t number_of_sub_metrics = 0;
-                    CHECK_INTERNAL_FUNC_CALL( profile.sub_metrics(metric_type, base_metric_name.c_str(), &sub_metric_names, number_of_sub_metrics) );
-
-                    for (size_t sub_metric_index = 0; sub_metric_index < number_of_sub_metrics; sub_metric_index++) {
-                        std::string sub_metric_name = sub_metric_names[sub_metric_index];
-                        // Erase the leading period.
-                        sub_metric_name.erase(0, 1);
-                        // Handle counter metrics. Note, counter metrics can appear as .rollup or .rollup.submetric.
-                        if (metric_type == CUPTI_METRIC_TYPE_COUNTER) {
-                            int period_count = std::count (sub_metric_name.begin(), sub_metric_name.end(), '.');
-                            // Only .rollup appeared.
-                            if (period_count == 0) {
-                                if (std::find(cupti_metrics[base_metric_name].stats.begin(), cupti_metrics[base_metric_name].stats.end(), sub_metric_name) == cupti_metrics[base_metric_name].stats.end()) {
-                                    cupti_metrics[base_metric_name].stats.push_back(sub_metric_name);
-                                }
-                            }
-                            // .rollup.submetric appeared.
-                            else {
-                                std::istringstream input(sub_metric_name);
-                                std::string rollup;
-                                std::getline(input, rollup, '.');
-                                if (std::find(cupti_metrics[base_metric_name].stats.begin(), cupti_metrics[base_metric_name].stats.end(), rollup) == cupti_metrics[base_metric_name].stats.end()) {
-                                    cupti_metrics[base_metric_name].stats.push_back(rollup);
-                                }
-
-                                std::string submetric;
-                                std::getline(input, submetric, '.');
-                                if (std::find(cupti_metrics[base_metric_name].submetrics.begin(), cupti_metrics[base_metric_name].submetrics.end(), submetric) == cupti_metrics[base_metric_name].submetrics.end()) {
-                                    cupti_metrics[base_metric_name].submetrics.push_back(submetric);
-                                }
-                            }
-                        }
-                        // Handle ratio metrics. Note, ratio metrics appear as .submetric.
-                        else if (metric_type == CUPTI_METRIC_TYPE_RATIO) {
-                            if (std::find(cupti_metrics[base_metric_name].submetrics.begin(), cupti_metrics[base_metric_name].submetrics.end(), sub_metric_name) == cupti_metrics[base_metric_name].submetrics.end()) {
-                                cupti_metrics[base_metric_name].submetrics.push_back(sub_metric_name);
-                            }
-                        }
-                        // Handle throughput metrics. Note, throughput metrics appear as .rollup.submetric.
-                        else if (metric_type == CUPTI_METRIC_TYPE_THROUGHPUT) {
-                            std::istringstream input(sub_metric_name);
-                            std::string rollup;
-                            std::getline(input, rollup, '.');
-                            if (std::find(cupti_metrics[base_metric_name].stats.begin(), cupti_metrics[base_metric_name].stats.end(), rollup) == cupti_metrics[base_metric_name].stats.end()) {
-                                cupti_metrics[base_metric_name].stats.push_back(rollup);
-                            }
-
-                            std::string submetric;
-                            std::getline(input, submetric, '.');
-                            if (std::find(cupti_metrics[base_metric_name].submetrics.begin(), cupti_metrics[base_metric_name].submetrics.end(), submetric) == cupti_metrics[base_metric_name].submetrics.end()) {
-                                cupti_metrics[base_metric_name].submetrics.push_back(submetric);
-                            }
-                        }
-                        // CUpti_MetricType is not implemented.
-                        else {
-                            SUBDBG("NVIDIA has added a new CUpti_MetricType (%u).\n", metric_type);
-                            return PAPI_EBUG;
-                        }
+                    std::vector<std::string> ratio_metrics {};
+                    std::vector<std::string> sub_metrics {};
+                    switch(metric_type) {
+                        case CUPTI_METRIC_TYPE_COUNTER:
+                            ratio_metrics = {"avg", "max", "min", "sum"};
+                            sub_metrics = {"peak_sustained", "peak_sustained_active", "peak_sustained_active.per_second",
+                                           "peak_sustained_elapsed", "peak_sustained_elapsed.per_second", "per_second",
+                                           "per_cycle_active", "per_cycle_elapsed", "pct_of_peak_sustained_active"
+                                           "pct_of_peak_sustained_elapsed"};
+                            break;
+                        case CUPTI_METRIC_TYPE_RATIO:
+                            sub_metrics = {"pct", "ratio", "max_rate"};
+                            break;
+                        case CUPTI_METRIC_TYPE_THROUGHPUT:
+                            ratio_metrics = {"avg", "max", "min", "sum"};
+                            sub_metrics = {"pct_of_peak_sustained_active", "pct_of_peak_sustained_elapsed"};
+                            break;
+                        default:
+                            SUBDBG("The CUpti_MetricType (%zu) does not have case statement.\n", metric_type);
+                            break;
                     }
+
+                    std::string base_metric_name = base_metric_names[base_metric_index];
+                    cupti_metrics[base_metric_name].cupti_metric_type = (CUpti_MetricType) metric_type;
+                    cupti_metrics[base_metric_name].name_id = cupti_metrics.size();
+                    cupti_metrics[base_metric_name].stats = ratio_metrics;
+                    cupti_metrics[base_metric_name].submetrics = sub_metrics;
+                    cupti_metrics[base_metric_name].device_ids.push_back(std::to_string(device_index));
 
                     // Cache the base_metric_name based on the device.
                     // We do this such that we can save on initialization time
@@ -1554,6 +1549,7 @@ int enumerate_and_collect_metrics_per_device(int device_count)
                 }
             }
             CHECK_INTERNAL_FUNC_CALL( profile.host_deinitialize() );
+            profile.destroy_context();
         }
         // CUPTI metrics have been obtained for the current chip name.
         else {
@@ -1773,6 +1769,46 @@ int parse_native_event_name_for_cupti_base_name(const char *cuda_range_native_ev
 }
 
 /**
+  * @brief Verify append qualifiers are supported.
+  *        Supported qualifiers are stat, submetric,
+  *        and device.
+  *
+  * @param cuda_range_native_event_name
+  *   Name of cuda_range native event name excuding cuda_range:::.
+*/
+int verify_appended_qualifiers_are_supported(std::string cuda_range_native_event_name)
+{
+    std::vector<std::string> supported_qualifiers {"stat", "submetric", "device"};
+
+    char delimiter = ':';
+    size_t starting_qualifier_position = cuda_range_native_event_name.find(delimiter);
+    // The user did not append any qualifiers.
+    if (starting_qualifier_position == std::string::npos) {
+        return PAPI_OK;
+    }
+
+    std::string user_appended_qualifiers = cuda_range_native_event_name.substr(starting_qualifier_position + 1);
+    std::stringstream ss(user_appended_qualifiers);
+    std::string parsed_qualifier;
+    while (getline(ss, parsed_qualifier, delimiter)) {
+        int appended_qualifier_supported = false;
+        for (std::string qualifier : supported_qualifiers) {
+            if (parsed_qualifier.compare(0, qualifier.length(), qualifier) == 0) {
+                appended_qualifier_supported = true;
+                break;
+            }
+        }
+
+        if (!appended_qualifier_supported) {
+            SUBDBG("The appended qualifier is not supported. The only supported qualifiers are stat, submetric, and device.\n");
+            return PAPI_ENOEVNT;
+        }   
+    } 
+
+    return PAPI_OK;
+}
+
+/**
   * @brief Take a user provided cuda_range native event name and
   *        parse the qualifiers.
   *
@@ -1783,7 +1819,7 @@ int parse_native_event_name_for_cupti_base_name(const char *cuda_range_native_ev
   * @param qualifier_value
   *   Stores the value associated with the qualifier.
 */
-int parse_native_event_name_for_qualifiers(const char *cuda_range_native_event_name, const char *qualifier_name, std::string &qualifier_value)
+int parse_native_event_name_for_supported_qualifiers(const char *cuda_range_native_event_name, const char *qualifier_name, std::string &qualifier_value)
 {
     const char *position_of_qualifier = strstr(cuda_range_native_event_name, qualifier_name);
     if (position_of_qualifier != nullptr) {
@@ -1997,15 +2033,11 @@ extern "C" int initialize_cuda_range_component(void)
         return PAPI_ECMP;
     }
 
-    // During initial development of the cuda_range component, using Cuda Toolkit 12.9 resulted in
-    // cuptiProfilerHostGetMetricProperties returning the error CUPTI_ERROR_INVALID_METRIC_NAME.
-    // However, Cuda Toolkit 13.0 does not have this error occur. Therefore, we restrict users to
-    // Cuda Toolkit 13.0.
-    int cuda_runtime_version = 0, minimum_cuda_runtime_version = 13000;
+    int cuda_runtime_version = 0, minimum_cuda_runtime_version = 12060;
     CHECK_RUNTIME_API_CALL( cudaRuntimeGetVersionPtr(&cuda_runtime_version) );
     if (cuda_runtime_version < minimum_cuda_runtime_version) {
         std::stringstream ss;
-        ss << "The cuda_range component requires a Cuda Toolkit >= 13.0. Detected Cuda Toolkit in use is "
+        ss << "The cuda_range component requires a Cuda Toolkit >= 12.6. Detected Cuda Toolkit in use is "
            << cuda_runtime_version / 1000 << "."
            << (cuda_runtime_version % 1000) / 10
            << ".";
@@ -2207,12 +2239,17 @@ extern "C" int cuda_range_native_event_name_to_native_event_code(const char *nat
         return PAPI_ENOEVNT;
     }
 
+    int papi_errno = verify_appended_qualifiers_are_supported(native_event_name);
+    if (papi_errno != PAPI_OK) {
+        return papi_errno;
+    }
+
     std::string value_of_qualifier;
     cupti_metric_info_t cupti_metric_info = eventEntry->second;
 
     // Parse for the stat qualifier.
     const char *name_of_stat_qualifier = ":stat=";
-    CHECK_INTERNAL_FUNC_CALL( parse_native_event_name_for_qualifiers(native_event_name, name_of_stat_qualifier, value_of_qualifier) );
+    CHECK_INTERNAL_FUNC_CALL( parse_native_event_name_for_supported_qualifiers(native_event_name, name_of_stat_qualifier, value_of_qualifier) );
     // Stat qualifier found.
     if (value_of_qualifier.empty() == false) {
         std::vector<std::string>::iterator stats_iter = std::find(cupti_metric_info.stats.begin(), cupti_metric_info.stats.end(), value_of_qualifier);
@@ -2231,7 +2268,7 @@ extern "C" int cuda_range_native_event_name_to_native_event_code(const char *nat
 
     // Parse for the submetric qualifier.
     const char *name_of_sub_qualifier = ":submetric=";
-    CHECK_INTERNAL_FUNC_CALL( parse_native_event_name_for_qualifiers(native_event_name, name_of_sub_qualifier, value_of_qualifier) );
+    CHECK_INTERNAL_FUNC_CALL( parse_native_event_name_for_supported_qualifiers(native_event_name, name_of_sub_qualifier, value_of_qualifier) );
     // Submetric qualifier found.
     if (value_of_qualifier.empty() == false) {
         std::vector<std::string>::iterator sub_metrics_iter  = std::find(cupti_metric_info.submetrics.begin(), cupti_metric_info.submetrics.end(), value_of_qualifier);
@@ -2250,7 +2287,7 @@ extern "C" int cuda_range_native_event_name_to_native_event_code(const char *nat
 
     // Parse for the device qualifier.
     const char *name_of_dev_qualifier = ":device=";
-    CHECK_INTERNAL_FUNC_CALL( parse_native_event_name_for_qualifiers(native_event_name, name_of_dev_qualifier, value_of_qualifier) );
+    CHECK_INTERNAL_FUNC_CALL( parse_native_event_name_for_supported_qualifiers(native_event_name, name_of_dev_qualifier, value_of_qualifier) );
     // User provided a device qualifier.
     if (value_of_qualifier.empty() == false) {
         std::vector<std::string>::iterator device_ids_iter = std::find(cupti_metric_info.device_ids.begin(), cupti_metric_info.device_ids.end(), value_of_qualifier);
@@ -2342,12 +2379,19 @@ extern "C" int cuda_range_event_code_to_info(uint32_t native_event_code, PAPI_ev
         if (cupti_profile_metric_descriptions.count(device_id_int) == 0) {
             CUcontext context;
             unsigned int flags = 0;
+            #if CUDART_VERSION >= 13000
             CHECK_DRIVER_API_CALL( cuCtxCreatePtr(&context, (CUctxCreateParams*)0, flags, device_id_int) );
+            #else
+            CHECK_DRIVER_API_CALL( cuCtxCreatePtr(&context, flags, device_id_int) );
+            #endif
 
             bool own_context = true;
             cupti_profile_metric_descriptions.emplace(device_id_int, CuptiProfile(context, own_context));
             CHECK_INTERNAL_FUNC_CALL( cupti_profile_metric_descriptions.at(device_id_int).counter_availability() );
             CHECK_INTERNAL_FUNC_CALL( cupti_profile_metric_descriptions.at(device_id_int).chip_name(device_id_int) );
+        }
+        else {
+            CHECK_INTERNAL_FUNC_CALL( cupti_profile_metric_descriptions.at(device_id_int).push_context() ); 
         }
 
         CHECK_INTERNAL_FUNC_CALL( cupti_profile_metric_descriptions.at(device_id_int).host_initialize() );
@@ -2365,7 +2409,11 @@ extern "C" int cuda_range_event_code_to_info(uint32_t native_event_code, PAPI_ev
         cupti_profile_metric_descriptions.at(device_id_int).set_cupti_metric_names({cupti_metric_name}); 
 
         std::string description {};
-        CHECK_INTERNAL_FUNC_CALL( cupti_profile_metric_descriptions.at(device_id_int).metric_properties(base_metric_name.c_str(), description) );
+        // Note: In Cuda Toolkits >= 13.0.0 all that is needed to get a metrics description is the base metric name. However, in Cuda Toolkits <=
+        // 13.0.0 this does not hold and so requires a full cupti metric name (e.g. base metric name + stat (rollup) + submetric)
+        // to be constructed. Irrespective of using just a base metric name or a full cupti metric name the description obtained is the exact same.
+        // This behavior was verified on Gilgamesh (1 * H100) at Oregon with Cuda Toolkits 12.9.0 and 13.1.1.
+        CHECK_INTERNAL_FUNC_CALL( cupti_profile_metric_descriptions.at(device_id_int).metric_properties(cupti_metric_name.c_str(), description) );
         description += ".";
 
         CHECK_INTERNAL_FUNC_CALL( cupti_profile_metric_descriptions.at(device_id_int).create_config_image() );
@@ -2379,6 +2427,8 @@ extern "C" int cuda_range_event_code_to_info(uint32_t native_event_code, PAPI_ev
 
         // Avoid continously adding metrics to the current CUpti_Profiler_Host_Object by destroying it.
         CHECK_INTERNAL_FUNC_CALL( cupti_profile_metric_descriptions.at(device_id_int).host_deinitialize() );
+
+        CHECK_INTERNAL_FUNC_CALL( cupti_profile_metric_descriptions.at(device_id_int).pop_context() );
     }
 
     int string_length;
@@ -2512,7 +2562,8 @@ extern "C" int cuda_range_store_added_native_events(uint32_t *event_codes, int n
             // The user created a CUDA context on the calling CPU thread.
             if (context != nullptr) {
                 SUBDBG("A user context (%p) was found on the calling CPU thread.\n", context);
-                CHECK_DRIVER_API_CALL( cuCtxGetDevice_v2Ptr(&device, context) );
+                CHECK_DRIVER_API_CALL( cuCtxGetDevicePtr(&device) );
+                printf("The device is: %d\n", device);
                 if (device != pair.first) {
                     SUBDBG("The device index for the Cuda context on the calling CPU thread does not match"
                            " the device index assigned to the device qualifier.\n");
@@ -2522,7 +2573,13 @@ extern "C" int cuda_range_store_added_native_events(uint32_t *event_codes, int n
             // The user did not create a CUDA context on the calling CPU thread.
             else {
                 SUBDBG("A user context was not found on the calling CPU thread. One will be created for device id %d\n", pair.first);
-                CHECK_DRIVER_API_CALL( cuCtxCreatePtr(&context, (CUctxCreateParams*)0, 0, pair.first) );
+                unsigned int flags = 0;
+                #if CUDART_VERSION >= 13000
+                CHECK_DRIVER_API_CALL( cuCtxCreatePtr(&context, (CUctxCreateParams*)0, flags, pair.first) );
+                #else
+                CHECK_DRIVER_API_CALL( cuCtxCreatePtr(&context, flags, pair.first) );
+                #endif
+
                 char *pop_context = getenv("PAPI_CUDA_RANGE_INTERNAL_VERIFY_CONTEXTS");
                 if (pop_context == nullptr) {
                     CHECK_DRIVER_API_CALL( cuCtxPopCurrentPtr(&context) );
@@ -2559,6 +2616,7 @@ extern "C" int cuda_range_store_added_native_events(uint32_t *event_codes, int n
 
         size_t number_of_passes_for_collection = 0;
         CHECK_INTERNAL_FUNC_CALL( cupti_profile_per_device.at(pair.first).number_of_passes(number_of_passes_for_collection) );
+
         if (getenv("PAPI_CUDA_RANGE_ENABLE_MULTIPASSES") == nullptr &&
             number_of_passes_for_collection > 1) {
             SUBDBG("The added cuda_range native events require multiple passes for collection."

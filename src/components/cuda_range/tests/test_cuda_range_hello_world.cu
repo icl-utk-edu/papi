@@ -174,7 +174,11 @@ int main(int argc, char **argv)
     CUcontext context = nullptr;
     unsigned int flags = 0;
     CUdevice device = device_index;
+    #if CUDART_VERSION >= 13000
     CHECK_CUDA_DRIVER_API_CALL( cuCtxCreate(&context, (CUctxCreateParams*)0, flags, device) );
+    #else
+    CHECK_CUDA_DRIVER_API_CALL( cuCtxCreate(&context, flags, device) );
+    #endif
 
     // Create a PAPI event set.
     int event_set = PAPI_NULL;

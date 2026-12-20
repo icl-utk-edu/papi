@@ -33,7 +33,7 @@ void get_cuda_range_native_event_name(int cuda_range_cmp_index, int &device_inde
 
     // Convert the cuda_range native event code to a cuda_range native event name.
     std::string cuda_range_native_event_name(PAPI_2MAX_STR_LEN, '\0');
-    CHECK_PAPI_API_CALL( PAPI_event_code_to_name(cuda_range_eventcode, cuda_range_native_event_name.data()) );
+    CHECK_PAPI_API_CALL( PAPI_event_code_to_name(cuda_range_eventcode, const_cast<char *> (cuda_range_native_event_name.data())) );
     size_t c_string_length = std::strlen(cuda_range_native_event_name.c_str());
     cuda_range_native_event_name.resize(c_string_length);
 

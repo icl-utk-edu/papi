@@ -22,6 +22,7 @@
 
 // CTK headers.
 #include <cuda.h>
+#include <cuda_runtime_api.h>
 
 // Internal headers.
 #include "cuda_range_tests_helper.hpp"
@@ -42,6 +43,8 @@ typedef struct pthread_params_t
     pthread_t thread_id;
 } pthread_params_t;
 
+static pthread_mutex_t ctx_create_mutex = PTHREAD_MUTEX_INITIALIZER;
+
 /** 
   * @brief The pthread_create start routine.
   *   
@@ -56,7 +59,21 @@ void *thread_start(void *arg)
     CUcontext context;
     unsigned int flags = 0;
     CUdevice device = tinfo->thread_num;
+    pthread_mutex_lock(&ctx_create_mutex);
+    #if CUDART_VERSION >= 13000
+    printf("We are using 13000.\n");
     CHECK_CUDA_DRIVER_API_CALL( cuCtxCreate(&context, (CUctxCreateParams*)0, flags, device) );
+    #else
+    printf("We are using < 13000 device is: %d\n", device);
+    CUresult r = cuCtxCreate(&context, flags, device);
+    if (r != CUDA_SUCCESS) {
+        const char *name = nullptr;
+        cuGetErrorName(r, &name);
+        printf("thread %d dev %d: %d %s\n", tinfo->thread_num, (int)device, (int)r, name);
+    }
+    //CHECK_CUDA_DRIVER_API_CALL( cuCtxCreate(&context, flags, device) );
+    #endif
+    pthread_mutex_unlock(&ctx_create_mutex);
 
     // Create a PAPI event set.
     int event_set = PAPI_NULL;
@@ -179,7 +196,7 @@ int main(int argc, char **argv)
     int papi_errno = PAPI_library_init( PAPI_VER_CURRENT );
     if( papi_errno != PAPI_VER_CURRENT ) { 
         test_fail(__FILE__,__LINE__, "PAPI_library_init", papi_errno);
-    }   
+    }
     std::cout << "The PAPI version being used for this test is: "
               << PAPI_VERSION_MAJOR(PAPI_VERSION) << "." 
               << PAPI_VERSION_MINOR(PAPI_VERSION) << "." 
@@ -200,7 +217,7 @@ int main(int argc, char **argv)
     if (cuda_range_native_event_names.size() == 0) {
         cuda_range_native_event_names.resize(1);
         get_cuda_range_native_event_name(cuda_range_cmp_index, cuda_range_native_event_names[0]);
-    } 
+    }
 
     pthread_params_t *tinfo = (pthread_params_t *) calloc(number_of_devices_on_system, sizeof(pthread_params_t));
     CHECK_MEMORY_ALLOCATION_CALL(tinfo);

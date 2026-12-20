@@ -198,7 +198,11 @@ int main(int argc, char **argv)
         CUcontext context;
         unsigned int flags = 0;
         CUdevice device = device_index;
+        #if CUDART_VERSION >= 13000
         CHECK_CUDA_DRIVER_API_CALL( cuCtxCreate(&context, (CUctxCreateParams*)0, flags, device) );
+        #else
+        CHECK_CUDA_DRIVER_API_CALL( cuCtxCreate(&context, flags, device) );
+        #endif
         CHECK_CUDA_DRIVER_API_CALL( cuCtxPopCurrent(&context) );
 
         tinfo[tnum].context = context;

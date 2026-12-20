@@ -151,7 +151,7 @@ int main(int argc, char **argv)
 
     // Verify a CUDA context was created for the correct device qualifier.
     CUdevice device;
-    CHECK_CUDA_DRIVER_API_CALL( cuCtxGetDevice_v2(&device, context) );
+    CHECK_CUDA_DRIVER_API_CALL( cuCtxGetDevice(&device) );
     // Correct device qualifier.
     if (device == device_index) {
         std::cout << "- CUDA context was correctly created for the qualifier :device=" << device_index << "." << std::endl;
