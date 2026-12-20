@@ -2046,7 +2046,7 @@ determine_cuda_component_to_configure() {
     ## Short circuit -- configure cuda_range component.
     if test -n "$cuda_range_nvcc_version" &&
        test $cuda_range_nvcc_version -ge 12060; then
-       echo "cuda_range|Cuda Toolkit $cuda_range_nvcc_version detected. Proceeding to configure cuda_range."
+       echo "cuda_range|Detected a Cuda Toolkit >= 12.6.0; therefore, proceeding to configure the cuda_range component. See either components/cuda/README.md or components/cuda_range/README.md for more details."
        return
     fi
 
@@ -2069,7 +2069,7 @@ determine_cuda_component_to_configure() {
     ## Short circut -- configure cuda component.
     if test -n "$cuda_nvcc_version" &&
        test $cuda_nvcc_version -ge 11030; then
-       echo "cuda|Cuda Toolkit $cuda_nvcc_version detected. Proceeding to configure cuda."
+       echo "cuda|Detected Cuda Toolkit < 12.6.0; therefore, proceeding to configure the cuda component. See either components/cuda/README.md or components/cuda_range/README.md for more details."
        return
     fi
 
@@ -2086,11 +2086,11 @@ determine_cuda_component_to_configure() {
                         cuda_nvcc_version_path=$(get_nvcc_version "$path/nvcc")
                         if test $cuda_nvcc_version_path -ge 12060; then
                             configure="cuda_range"
-                            message="Cuda Toolkit $cuda_nvcc_version_path detected using PATH. Proceeding to configure cuda_range."
+                            message="Detected a Cuda Toolkit >= 12.6.0 using PATH; therefore, proceeding to configure the cuda_range component. See either components/cuda/README.md or components/cuda_range/README.md for more details."
                             break
                         elif test $cuda_nvcc_version_path -ge 11030; then
                             configure="cuda"
-                            message="Cuda Toolkit $cuda_nvcc_version_path detected using PATH. Proceeding to configure cuda."
+                            message="Detected a Cuda Toolkit < 12.6.0" using PATH; therefore, proceeding to configure the cuda component. See either components/cuda/README.md or components/cuda_range/README.md for more details.
                             break
                         else
                             continue
@@ -2110,11 +2110,12 @@ case "$components" in
         # --with-components contains cuda_range.
         case "$components" in
             *cuda_range*)
+            warn_cuda_and_cuda_range_components_configured="The cuda and cuda_range components cannot be configured together."
             old_ifs=$IFS
             IFS="|"
             set -- $(determine_cuda_component_to_configure)
             selected_cuda_component="$1"
-            cuda_component_configure_message="$2"
+            selected_cuda_component_message="$2"
             IFS=$old_ifs
 
             filtered_components=""
@@ -2505,8 +2506,11 @@ AC_CONFIG_FILES([Makefile papi.pc])
 AC_CONFIG_FILES([components/Makefile_comp_tests.target testlib/Makefile.target utils/Makefile.target ctests/Makefile.target ftests/Makefile.target validation_tests/Makefile.target])
 AC_OUTPUT
 
-if test "x$cuda_component_configure_message" != "x"; then
-    AC_MSG_WARN($cuda_component_configure_message)
+if test "x$warn_cuda_and_cuda_range_components_configured" != "x"; then
+    AC_MSG_WARN($warn_cuda_and_cuda_range_components_configured)
+    if test "x$selected_cuda_component_message" != "x"; then
+        AC_MSG_WARN($selected_cuda_component_message)
+    fi
 fi
 
 if test "x$warn_inconsistent_rocm" != "x"; then
