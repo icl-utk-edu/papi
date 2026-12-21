@@ -16,11 +16,23 @@
    - Start eventset 1
    - Do flops
    - Stop eventset 1
+
+   Note: Unique to hybrid Intel CPUs (which contain both P- and
+         E-cores): If this ctest is scheduled on an E-core,
+         then it will attempt to add events belonging to the
+         ix86arch PMU. However, because the ix86arch PMU does
+         not have a perf_name attribute, it inherits the
+         default attr->type = PERF_TYPE_RAW (PERF_TYPE_RAW has
+         the value 4). The kernel maps type 4 to the P-cores,
+         even if this ctest is running on an E-core. The result
+         of this is 0-valued reads.
 */
 
+#define _GNU_SOURCE
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sched.h>
 
 #include "papi.h"
 #include "papi_test.h"
@@ -43,6 +55,23 @@ handler( int EventSet, void *address, long long overflow_vector, void *context )
 	   printf( OVER_FMT, EventSet, address, overflow_vector );
 	}
 	total++;
+}
+
+void
+check_pinning( int prevCoreId, char *err_msg )
+{
+	int getCoreId = sched_getcpu();
+	if (getCoreId == -1) {
+		printf("%s: sched_getcpu() failed.\n", err_msg);
+		test_skip(__FILE__, __LINE__, "", -1);
+	} else {
+		if (prevCoreId != getCoreId) {
+			printf("%s: Thread migrated.\n", err_msg);
+			test_skip(__FILE__, __LINE__, "", -1);
+		}
+	}
+
+    return;
 }
 
 int
@@ -80,6 +109,21 @@ main( int argc, char **argv )
 
         cid = PAPI_get_component_index("aix");
 	if (cid>=0) using_aix = 1;
+
+	cpu_set_t mask;
+	CPU_ZERO(&mask);
+	int cpuCoreId = sched_getcpu();
+	if (cpuCoreId == -1) {
+		printf("Prior to PAPI_create_eventset(): sched_getcpu() failed.\n");
+		test_skip(__FILE__, __LINE__, "", -1);
+	}
+
+	pid_t mypid = 0;
+	CPU_SET(cpuCoreId, &mask);
+	if (sched_setaffinity(mypid, sizeof(mask), &mask) == -1) {
+		printf("Prior to PAPI_create_eventset(): sched_setaffinity() failed to place thread on specified CPU core.\n");
+		test_skip(__FILE__, __LINE__, "", -1);
+	}
 
 	/* add PAPI_TOT_CYC and one of the events in */
 	/* PAPI_FP_INS, PAPI_FP_OPS PAPI_TOT_INS,    */
@@ -137,15 +181,23 @@ main( int argc, char **argv )
 	   /* initial test to make sure they all work */
 	if (!quiet) printf("Testing that the events all work with no overflow\n");
 
+	check_pinning(cpuCoreId, "Before PAPI_start");
+
        	retval = PAPI_start( EventSet );
 	if ( retval != PAPI_OK ) {
 		test_fail( __FILE__, __LINE__, "PAPI_start", retval );
 	}
 
+	check_pinning(cpuCoreId, "After PAPI_start");
+
 	do_flops( num_flops );
+
+	check_pinning(cpuCoreId, "Before PAPI_stop");
 
 	retval = PAPI_stop( EventSet, values );
 	if ( retval != PAPI_OK ) {
+		printf("It is a possible that the thread migrated, and this test did not detect it.\n");
+		printf("On hybrid CPU architectures, thread migration results in this test failing.\n");
 		test_fail( __FILE__, __LINE__, "PAPI_stop", retval );
 	}
 
