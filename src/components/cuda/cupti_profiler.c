@@ -1266,6 +1266,8 @@ int cuptip_shutdown(void)
         return papi_errno;
     }
 
+    cuptiCheckErrors( cuptiFinalizePtr(), return PAPI_ESYS );
+
     papi_errno = unload_nvpw_sym();
     if (papi_errno != PAPI_OK) {
         return papi_errno;
