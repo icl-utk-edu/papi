@@ -1,4 +1,7 @@
 # CUDA_RANGE Component
+> [!IMPORTANT]
+> The `cuda_range` component supports Cuda Toolkits >= 12.6.0.
+
  The `cuda_range` component takes advantage of the CUPTI Profiler Host API to perform various host-side
  tasks necessary for collecting profiling data such as enumeration, configuration, and evaluation.
  Additionally, the Range Profiler API is utilized to gather the profiling data.
@@ -90,14 +93,18 @@ Lastly, if a PAPI eventset is created with both a single pass and a mutiple pass
 
 * The CUPTI Profiler Host API exposes 1,000s of CUPTI metrics. Due to this, the CUPTI Profiler Host workflow to enumerate metrics and obtain metric descriptions will take several minutes to complete and affect the runtime of the PAPI utility `utils/papi_native_avail`. For instance, on a system with a single NVIDIA GH100 the runtime of `utils/papi_native_avail` is roughly 3 minutes to completion.
 
+* CUPTI requires `libnvperf_host.so` and `libnvperf_target.so` to be dynamically loaded; otherwise, `CUPTI_ERROR_NOT_INITIALIZED` will be returned by `cuptiProfilerInitialize` leading to the `cuda_range` component being disabled.
+
 # FAQ
 
 ## Unusual Installations
-If the dynamic shared objects `libcupti` and `libcudart` cannot be found by setting `PAPI_CUDA_RANGE_ROOT` then two other options remain to find them:
+If the dynamic shared objects `libcupti`, `libnvperf_host`, `libnvperf_target`, and `libcudart` cannot be found by setting `PAPI_CUDA_RANGE_ROOT` then two other options remain to find them:
 
 1. Setting the dynamic shared objects corresponding environment variable:
    ```
    export PAPI_CUDA_RANGE_CUPTI=/your/path/to/libcupti.so
+   export PAPI_CUDA_RANGE_NVPERF_HOST=/your/path/to/libnvperf_host.so
+   export PAPI_CUDA_RANGE_NVPERF_TARGET=/your/path/to/libnvperf_target.so
    export PAPI_CUDA_RANGE_RUNTIME=/your/path/to/libcudart.so
    ```
 
@@ -105,14 +112,14 @@ If the dynamic shared objects `libcupti` and `libcudart` cannot be found by sett
      * You must set the enviornment variable directly to the dynamic shared object as shown above.
      * If the set path fails to open a dynamic shared object, the `cuda_range` component will be disabled.
 
-2. Using `dlopen` and following the search logic used by the dynamic linker. For this option, it is advised to set `LD_LIBRARY_PATH` to the directories containing your `libcupti` and `libcudart` dynamic shared objects, i.e.
+2. Using `dlopen` and following the search logic used by the dynamic linker. For this option, it is advised to set `LD_LIBRARY_PATH` to the directories containing your `libcupti`, `libnvperf_host`, `libnvperf_target`, and`libcudart` dynamic shared objects, i.e.
    ```
    export LD_LIBRARY_PATH=/your/path/to/WhereLib1CanBeFound:/your/path/to/WhereLib2CanBeFound:$LD_LIBRARY_PATH
    ```
 
    Note, that if using this option:
      * Make sure to separate the dynamic shared objects by a colon (`:`).
-     * This option serves as a final fallback if both `PAPI_CUDA_RANGE_ROOT` or the dynamic shared objects corresponding environment variable are unable to load the respective dynamic shared objects (`libcupti`, `libcudart`).
+     * This option serves as a final fallback if both `PAPI_CUDA_RANGE_ROOT` or the dynamic shared objects corresponding environment variable are unable to load the respective dynamic shared objects (e.g. `libcupti` or `libcudart`).
 
 For the dynamic shared object `libcuda`, it is commonly found in `/lib` or `/usr/lib` rather than the Cuda Toolkit installation. Therefore, `dlopen` is used to search `/lib` and `/usr/lib` by default. If not found, the logic for option 1 and option 2 listed above still hold. In the case of option 1, set the corresponding environment variable:
 ```
