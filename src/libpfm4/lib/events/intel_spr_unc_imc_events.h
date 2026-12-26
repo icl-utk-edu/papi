@@ -791,7 +791,7 @@ static const intel_x86_entry_t intel_spr_unc_imc_pe[]={
   },
   { .name   = "UNC_M_DRAM_PRE_ALL",
     .desc   = "DRAM Precharge All Commands (experimental)",
-    .code   = 0x0044,
+    .code   = 0x0344,
     .modmsk = SPR_UNC_IMC_ATTRS,
     .cntmsk = 0xfull,
   },

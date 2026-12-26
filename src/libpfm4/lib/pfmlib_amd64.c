@@ -325,7 +325,7 @@ pfm_amd64_detect(void *this)
 	char buffer[128];
 
 	if (pfm_amd64_cfg.family)
-		return PFM_SUCCESS;
+		return pfm_amd64_cfg.revision == PFM_PMU_NONE ? PFM_ERR_NOTSUPP : PFM_SUCCESS;
 
 	cpuid(0, &a, &b, &c, &d);
 	strncpy(&buffer[0], (char *)(&b), 4);
@@ -401,6 +401,10 @@ amd64_add_defaults(void *this, pfmlib_event_desc_t *e, unsigned int msk, uint64_
 			numasks_grp++;
 
 			if (amd64_uflag(this, e->event, idx, AMD64_FL_DFL)) {
+				if (k >= PFMLIB_MAX_ATTRS) {
+					DPRINT("too many attributes\n");
+					return PFM_ERR_TOOMANY;
+				}
 				DPRINT("added default for %s j=%d idx=%d\n", ent->umasks[idx].uname, j, idx);
 
 				*umask |= ent->umasks[idx].ucode;
@@ -430,6 +434,7 @@ amd64_add_defaults(void *this, pfmlib_event_desc_t *e, unsigned int msk, uint64_
 int
 pfm_amd64_get_encoding(void *this, pfmlib_event_desc_t *e)
 {
+	pfmlib_pmu_t *pmu = this;
 	const amd64_entry_t *pe = this_pe(this);
 	pfm_amd64_reg_t reg;
 	pfmlib_event_attr_info_t *a;
@@ -543,11 +548,11 @@ pfm_amd64_get_encoding(void *this, pfmlib_event_desc_t *e)
 	 * then we use the dfl_plm
 	 */
 	if (!(plmmsk & (_AMD64_ATTR_K|_AMD64_ATTR_U|_AMD64_ATTR_H))) {
-		if (e->dfl_plm & PFM_PLM0)
+		if ((e->dfl_plm & PFM_PLM0) && (pmu->supported_plm & PFM_PLM0))
 			reg.sel_os = 1;
-		if (e->dfl_plm & PFM_PLM3)
+		if ((e->dfl_plm & PFM_PLM3) && (pmu->supported_plm & PFM_PLM3))
 			reg.sel_usr = 1;
-		if (e->dfl_plm & PFM_PLMH)
+		if ((e->dfl_plm & PFM_PLMH) && (pmu->supported_plm & PFM_PLMH))
 			reg.sel_host = 1;
 	}
 
@@ -580,7 +585,7 @@ pfm_amd64_get_encoding(void *this, pfmlib_event_desc_t *e)
 		if (a->type == PFM_ATTR_UMASK)
 			evt_strcat(e->fstr, ":%s", pe[e->event].umasks[a->idx].uname);
 		else if (a->type == PFM_ATTR_RAW_UMASK)
-			evt_strcat(e->fstr, ":0x%x", a->idx);
+			evt_strcat(e->fstr, ":0x%"PRIx64, a->idx);
 	}
 
 	for (k = 0; k < e->npattrs; k++) {
@@ -595,25 +600,25 @@ pfm_amd64_get_encoding(void *this, pfmlib_event_desc_t *e)
 		idx = e->pattrs[k].idx;
 		switch(idx) {
 		case AMD64_ATTR_K:
-			evt_strcat(e->fstr, ":%s=%lu", amd64_mods[idx].name, reg.sel_os);
+			evt_strcat(e->fstr, ":%s=%d", amd64_mods[idx].name, reg.sel_os);
 			break;
 		case AMD64_ATTR_U:
-			evt_strcat(e->fstr, ":%s=%lu", amd64_mods[idx].name, reg.sel_usr);
+			evt_strcat(e->fstr, ":%s=%d", amd64_mods[idx].name, reg.sel_usr);
 			break;
 		case AMD64_ATTR_E:
-			evt_strcat(e->fstr, ":%s=%lu", amd64_mods[idx].name, reg.sel_edge);
+			evt_strcat(e->fstr, ":%s=%d", amd64_mods[idx].name, reg.sel_edge);
 			break;
 		case AMD64_ATTR_I:
-			evt_strcat(e->fstr, ":%s=%lu", amd64_mods[idx].name, reg.sel_inv);
+			evt_strcat(e->fstr, ":%s=%d", amd64_mods[idx].name, reg.sel_inv);
 			break;
 		case AMD64_ATTR_C:
-			evt_strcat(e->fstr, ":%s=%lu", amd64_mods[idx].name, reg.sel_cnt_mask);
+			evt_strcat(e->fstr, ":%s=%d", amd64_mods[idx].name, reg.sel_cnt_mask);
 			break;
 		case AMD64_ATTR_H:
-			evt_strcat(e->fstr, ":%s=%lu", amd64_mods[idx].name, reg.sel_host);
+			evt_strcat(e->fstr, ":%s=%d", amd64_mods[idx].name, reg.sel_host);
 			break;
 		case AMD64_ATTR_G:
-			evt_strcat(e->fstr, ":%s=%lu", amd64_mods[idx].name, reg.sel_guest);
+			evt_strcat(e->fstr, ":%s=%d", amd64_mods[idx].name, reg.sel_guest);
 			break;
 		}
 	}
@@ -758,6 +763,7 @@ pfm_amd64_validate_table(void *this, FILE *fp)
 		if (pe[i].numasks && pe[i].umasks == NULL) {
 			fprintf(fp, "pmu: %s event%d: %s :: numasks but no umasks\n", pmu->name, i, pe[i].name);
 			error++;
+			continue;
 		}
 
 		if (pe[i].numasks == 0 && pe[i].umasks) {

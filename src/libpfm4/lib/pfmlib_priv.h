@@ -188,6 +188,7 @@ typedef struct {
 	pfm_os_t			id;
 	int				flags;
 	int				(*detect)(void *this);
+	void				(*terminate)(void *this);
 	int				(*get_os_attr_info)(void *this, pfmlib_event_desc_t *e);
 	int				(*get_os_nattrs)(void *this, pfmlib_event_desc_t *e);
 	int				(*encode)(void *this, const char *str, int dfl_plm, void *args);
@@ -222,9 +223,18 @@ typedef struct {
 
 extern pfmlib_config_t pfm_cfg;
 
-extern void __pfm_vbprintf(const char *fmt,...);
-extern void __pfm_dbprintf(const char *fmt,...);
-extern void pfmlib_strconcat(char *str, size_t max, const char *fmt, ...);
+/*
+ * ensures the compiler will check parameters of our vbprintf() calls via MACROS
+ */
+#if defined(__GNUC__) || defined(__clang__)
+#define PFMLIB_PRINTF_ATTR(fmt, args) __attribute__((format(printf, fmt, args)))
+#else
+#define PFMLIB_PRINTF_ATTR(fmt, args)
+#endif
+
+extern void __pfm_vbprintf(const char *fmt, ...) PFMLIB_PRINTF_ATTR(1, 2);
+extern void __pfm_dbprintf(const char *fmt, ...) PFMLIB_PRINTF_ATTR(1, 2);
+extern void pfmlib_strconcat(char *str, size_t max, const char *fmt, ...) PFMLIB_PRINTF_ATTR(3, 4);
 extern int pfmlib_getl(char **buffer, size_t *len, FILE *fp);
 extern void pfmlib_compact_pattrs(pfmlib_event_desc_t *e, int i);
 #define evt_strcat(str, fmt, a...) pfmlib_strconcat(str, PFMLIB_EVT_MAX_NAME_LEN, fmt, a)
@@ -968,13 +978,13 @@ pfmlib_popcnt(unsigned long v)
  * find next bit set
  */
 static inline size_t
-pfmlib_fnb(unsigned long value, size_t nbits, int p)
+pfmlib_fnb(uint64_t value, size_t nbits, int p)
 {
-	unsigned long m;
+	uint64_t m;
 	size_t i;
 
 	for(i=p; i < nbits; i++) {
-		m = 1 << i;
+		m = 1ULL << i;
 		if (value & m)
 			return i;
 	}

@@ -77,7 +77,7 @@ pfm_amd64_rapl_get_encoding(void *this, pfmlib_event_desc_t *e)
 	e->count = 1;
 	evt_strcat(e->fstr, "%s", pe[e->event].name);
 
-	__pfm_vbprintf("[0x%"PRIx64" event=0x%x] %s\n",
+	__pfm_vbprintf("[0x%"PRIx64" event=0x%"PRIx64"] %s\n",
 		       e->codes[0],
 		       e->codes[0], e->fstr);
 

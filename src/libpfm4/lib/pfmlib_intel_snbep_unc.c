@@ -67,6 +67,7 @@ pfm_intel_snbep_unc_detect(void *this)
 
 	ret = pfm_intel_x86_detect();
 	if (ret != PFM_SUCCESS)
+		return PFM_ERR_NOTSUPP;
 
 	if (pfm_intel_x86_cfg.family != 6)
 		return PFM_ERR_NOTSUPP;
@@ -87,6 +88,7 @@ pfm_intel_ivbep_unc_detect(void *this)
 
        ret = pfm_intel_x86_detect();
        if (ret != PFM_SUCCESS)
+		return PFM_ERR_NOTSUPP;
 
        if (pfm_intel_x86_cfg.family != 6)
                return PFM_ERR_NOTSUPP;
@@ -107,6 +109,7 @@ pfm_intel_hswep_unc_detect(void *this)
 
        ret = pfm_intel_x86_detect();
        if (ret != PFM_SUCCESS)
+		return PFM_ERR_NOTSUPP;
 
        if (pfm_intel_x86_cfg.family != 6)
                return PFM_ERR_NOTSUPP;
@@ -127,6 +130,7 @@ pfm_intel_knl_unc_detect(void *this)
 
        ret = pfm_intel_x86_detect();
        if (ret != PFM_SUCCESS)
+		return PFM_ERR_NOTSUPP;
 
        if (pfm_intel_x86_cfg.family != 6)
                return PFM_ERR_NOTSUPP;
@@ -147,6 +151,7 @@ pfm_intel_knm_unc_detect(void *this)
 
        ret = pfm_intel_x86_detect();
        if (ret != PFM_SUCCESS)
+		return PFM_ERR_NOTSUPP;
 
        if (pfm_intel_x86_cfg.family != 6)
                return PFM_ERR_NOTSUPP;
@@ -167,6 +172,7 @@ pfm_intel_bdx_unc_detect(void *this)
 
        ret = pfm_intel_x86_detect();
        if (ret != PFM_SUCCESS)
+		return PFM_ERR_NOTSUPP;
 
        if (pfm_intel_x86_cfg.family != 6)
                return PFM_ERR_NOTSUPP;
@@ -188,6 +194,7 @@ pfm_intel_skx_unc_detect(void *this)
 
        ret = pfm_intel_x86_detect();
        if (ret != PFM_SUCCESS)
+		return PFM_ERR_NOTSUPP;
 
        if (pfm_intel_x86_cfg.family != 6)
                return PFM_ERR_NOTSUPP;
@@ -208,6 +215,7 @@ pfm_intel_icx_unc_detect(void *this)
 
        ret = pfm_intel_x86_detect();
        if (ret != PFM_SUCCESS)
+		return PFM_ERR_NOTSUPP;
 
        if (pfm_intel_x86_cfg.family != 6)
                return PFM_ERR_NOTSUPP;
@@ -228,6 +236,7 @@ pfm_intel_spr_unc_detect(void *this)
 
        ret = pfm_intel_x86_detect();
        if (ret != PFM_SUCCESS)
+		return PFM_ERR_NOTSUPP;
 
        if (pfm_intel_x86_cfg.family != 6)
                return PFM_ERR_NOTSUPP;
@@ -250,6 +259,7 @@ pfm_intel_gnr_unc_detect(void *this)
 
        ret = pfm_intel_x86_detect();
        if (ret != PFM_SUCCESS)
+		return PFM_ERR_NOTSUPP;
 
        if (pfm_intel_x86_cfg.family != 6)
                return PFM_ERR_NOTSUPP;
@@ -369,6 +379,10 @@ snbep_unc_add_defaults(void *this, pfmlib_event_desc_t *e,
 
 			/* umask is default for group */
 			if (intel_x86_uflag(this, e->event, idx, INTEL_X86_DFL)) {
+				if (k >= PFMLIB_MAX_ATTRS) {
+					DPRINT("too many attributes\n");
+					return PFM_ERR_TOOMANY;
+				}
 				DPRINT("added default %s for group %d j=%d idx=%d ucode=0x%"PRIx64"\n",
 					ent->umasks[idx].uname,
 					i,	
@@ -731,7 +745,7 @@ pfm_intel_snbep_unc_get_encoding(void *this, pfmlib_event_desc_t *e)
 					umodmsk |= _SNBEP_UNC_ATTR_OCC_E;
 					break;
 				default:
-					DPRINT("event %s invalid attribute %d\n", pe[e->event].name, a->idx);
+					DPRINT("event %s invalid attribute %"PRIu64"\n", pe[e->event].name, a->idx);
 					return PFM_ERR_ATTR;
 					
 			}
@@ -821,7 +835,7 @@ pfm_intel_snbep_unc_get_encoding(void *this, pfmlib_event_desc_t *e)
 		if (a->type == PFM_ATTR_UMASK)
 			evt_strcat(e->fstr, ":%s", pe[e->event].umasks[a->idx].uname);
 		else if (a->type == PFM_ATTR_RAW_UMASK)
-			evt_strcat(e->fstr, ":0x%x", a->idx);
+			evt_strcat(e->fstr, ":0x%"PRIx64, a->idx);
 	}
 	DPRINT("umask2=0x%"PRIx64" umask1=0x%"PRIx64"\n", umask2, umask1);
 	e->count = 0;
@@ -854,84 +868,84 @@ pfm_intel_snbep_unc_get_encoding(void *this, pfmlib_event_desc_t *e)
 		switch(idx) {
 		case SNBEP_UNC_ATTR_E:
 			if (is_occ_event(this, e->event))
-				evt_strcat(e->fstr, ":%s=%lu", snbep_unc_mods[idx].name, reg.pcu.unc_occ_edge);
+				evt_strcat(e->fstr, ":%s=%d", snbep_unc_mods[idx].name, reg.pcu.unc_occ_edge);
 			else
-				evt_strcat(e->fstr, ":%s=%lu", snbep_unc_mods[idx].name, reg.com.unc_edge);
+				evt_strcat(e->fstr, ":%s=%d", snbep_unc_mods[idx].name, reg.com.unc_edge);
 			break;
 		case SNBEP_UNC_ATTR_I:
 			if (is_occ_event(this, e->event))
-				evt_strcat(e->fstr, ":%s=%lu", snbep_unc_mods[idx].name, reg.pcu.unc_occ_inv);
+				evt_strcat(e->fstr, ":%s=%d", snbep_unc_mods[idx].name, reg.pcu.unc_occ_inv);
 			else
-				evt_strcat(e->fstr, ":%s=%lu", snbep_unc_mods[idx].name, reg.com.unc_inv);
+				evt_strcat(e->fstr, ":%s=%d", snbep_unc_mods[idx].name, reg.com.unc_inv);
 			break;
 		case SNBEP_UNC_ATTR_T8:
-			evt_strcat(e->fstr, ":%s=%lu", snbep_unc_mods[idx].name, reg.com.unc_thres);
+			evt_strcat(e->fstr, ":%s=%d", snbep_unc_mods[idx].name, reg.com.unc_thres);
 			break;
 		case SNBEP_UNC_ATTR_T5:
-			evt_strcat(e->fstr, ":%s=%lu", snbep_unc_mods[idx].name, reg.pcu.unc_thres);
+			evt_strcat(e->fstr, ":%s=%d", snbep_unc_mods[idx].name, reg.pcu.unc_thres);
 			break;
 		case SNBEP_UNC_ATTR_TF:
-			evt_strcat(e->fstr, ":%s=%lu", snbep_unc_mods[idx].name, reg.cbo.unc_tid);
+			evt_strcat(e->fstr, ":%s=%d", snbep_unc_mods[idx].name, reg.cbo.unc_tid);
 			break;
 		case SNBEP_UNC_ATTR_TF1:
-			evt_strcat(e->fstr, ":%s=%lu", snbep_unc_mods[idx].name, filters[0].skx_cha_filt0.tid);
+			evt_strcat(e->fstr, ":%s=%d", snbep_unc_mods[idx].name, filters[0].skx_cha_filt0.tid);
 			break;
 		case SNBEP_UNC_ATTR_CF:
-			evt_strcat(e->fstr, ":%s=%lu", snbep_unc_mods[idx].name, filters[0].cbo_filt.cid);
+			evt_strcat(e->fstr, ":%s=%d", snbep_unc_mods[idx].name, filters[0].cbo_filt.cid);
 			break;
 		case SNBEP_UNC_ATTR_CF1:
-			evt_strcat(e->fstr, ":%s=%lu", snbep_unc_mods[idx].name, filters[0].hswep_cbo_filt0.cid);
+			evt_strcat(e->fstr, ":%s=%d", snbep_unc_mods[idx].name, filters[0].hswep_cbo_filt0.cid);
 			break;
 		case SNBEP_UNC_ATTR_CF2:
-			evt_strcat(e->fstr, ":%s=%lu", snbep_unc_mods[idx].name, filters[0].skx_cha_filt0.sid);
+			evt_strcat(e->fstr, ":%s=%d", snbep_unc_mods[idx].name, filters[0].skx_cha_filt0.sid);
 			break;
 		case SNBEP_UNC_ATTR_FF:
-			evt_strcat(e->fstr, ":%s=%lu", snbep_unc_mods[idx].name, (filters[0].val >> (pcu_filt_band*8)) & 0xff);
+			evt_strcat(e->fstr, ":%s=%"PRIu64, snbep_unc_mods[idx].name, (filters[0].val >> (pcu_filt_band*8)) & 0xff);
 			break;
 		case SNBEP_UNC_ATTR_ISOC:
-			evt_strcat(e->fstr, ":%s=%lu", snbep_unc_mods[idx].name, filters[1].ivbep_cbo_filt1.isoc);
+			evt_strcat(e->fstr, ":%s=%d", snbep_unc_mods[idx].name, filters[1].ivbep_cbo_filt1.isoc);
 			break;
 		case SNBEP_UNC_ATTR_NC:
-			evt_strcat(e->fstr, ":%s=%lu", snbep_unc_mods[idx].name, filters[1].ivbep_cbo_filt1.nc);
+			evt_strcat(e->fstr, ":%s=%d", snbep_unc_mods[idx].name, filters[1].ivbep_cbo_filt1.nc);
 			break;
 		case SNBEP_UNC_ATTR_NF:
 			if (modmsk_r & _SNBEP_UNC_ATTR_NF)
-				evt_strcat(e->fstr, ":%s=%lu", snbep_unc_mods[idx].name, filters[0].cbo_filt.nid);
+				evt_strcat(e->fstr, ":%s=%d", snbep_unc_mods[idx].name, filters[0].cbo_filt.nid);
 			break;
 		case SNBEP_UNC_ATTR_NF1:
 			if (modmsk_r & _SNBEP_UNC_ATTR_NF1)
-				evt_strcat(e->fstr, ":%s=%lu", snbep_unc_mods[idx].name, filters[1].ivbep_cbo_filt1.nid);
+				evt_strcat(e->fstr, ":%s=%d", snbep_unc_mods[idx].name, filters[1].ivbep_cbo_filt1.nid);
 			break;
 		case SNBEP_UNC_ATTR_A:
-			evt_strcat(e->fstr, ":%s=0x%lx", snbep_unc_mods[idx].name,
-				   addr.ha_addr.hi_addr << 26 | addr.ha_addr.lo_addr);
+			evt_strcat(e->fstr, ":%s=0x%"PRIx64, snbep_unc_mods[idx].name,
+				   ((uint64_t)addr.ha_addr.hi_addr << 26) | addr.ha_addr.lo_addr);
 			break;
 		case SNBEP_UNC_ATTR_REM:
-			evt_strcat(e->fstr, ":%s=%lu", snbep_unc_mods[idx].name, filters[1].skx_cha_filt1.rem);
+			evt_strcat(e->fstr, ":%s=%d", snbep_unc_mods[idx].name, filters[1].skx_cha_filt1.rem);
 			break;
 		case SNBEP_UNC_ATTR_LOC:
-			evt_strcat(e->fstr, ":%s=%lu", snbep_unc_mods[idx].name, filters[1].skx_cha_filt1.loc);
+			evt_strcat(e->fstr, ":%s=%d", snbep_unc_mods[idx].name, filters[1].skx_cha_filt1.loc);
 			break;
 		case SNBEP_UNC_ATTR_RMEM:
-			evt_strcat(e->fstr, ":%s=%lu", snbep_unc_mods[idx].name, filters[1].skx_cha_filt1.rem);
+			evt_strcat(e->fstr, ":%s=%d", snbep_unc_mods[idx].name, filters[1].skx_cha_filt1.rem);
 			break;
 		case SNBEP_UNC_ATTR_LMEM:
-			evt_strcat(e->fstr, ":%s=%lu", snbep_unc_mods[idx].name, filters[1].skx_cha_filt1.loc);
+			evt_strcat(e->fstr, ":%s=%d", snbep_unc_mods[idx].name, filters[1].skx_cha_filt1.loc);
 			break;
 		case SNBEP_UNC_ATTR_DNID:
-			evt_strcat(e->fstr, ":%s=%lu", snbep_unc_mods[idx].name, filters[0].skx_upi_filt.dnid);
+			evt_strcat(e->fstr, ":%s=%d", snbep_unc_mods[idx].name, filters[0].skx_upi_filt.dnid);
 			break;
 		case SNBEP_UNC_ATTR_RCSNID:
-			evt_strcat(e->fstr, ":%s=%lu", snbep_unc_mods[idx].name, filters[0].skx_upi_filt.rcsnid);
+			evt_strcat(e->fstr, ":%s=%d", snbep_unc_mods[idx].name, filters[0].skx_upi_filt.rcsnid);
 			break;
 		case SNBEP_UNC_ATTR_T6:
-			evt_strcat(e->fstr, ":%s=%lu", snbep_unc_mods[idx].name, reg.icx_pcu.unc_thres);
+			evt_strcat(e->fstr, ":%s=%d", snbep_unc_mods[idx].name, reg.icx_pcu.unc_thres);
 			break;
 		case SNBEP_UNC_ATTR_OCC_I:
-			evt_strcat(e->fstr, ":%s=%lu", snbep_unc_mods[idx].name, reg.icx_pcu.unc_occ_inv);
+			evt_strcat(e->fstr, ":%s=%d", snbep_unc_mods[idx].name, reg.icx_pcu.unc_occ_inv);
 			break;
 		case SNBEP_UNC_ATTR_OCC_E:
-			evt_strcat(e->fstr, ":%s=%lu", snbep_unc_mods[idx].name, reg.icx_pcu.unc_occ_edge);
+			evt_strcat(e->fstr, ":%s=%d", snbep_unc_mods[idx].name, reg.icx_pcu.unc_occ_edge);
 			break;
 		default:
 			DPRINT("unknown attribute %d for event %s\n", idx, pe[e->event].name);

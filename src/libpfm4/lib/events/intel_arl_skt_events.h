@@ -1728,6 +1728,14 @@ static const intel_x86_umask_t intel_arl_skt_xq_promotion[]={
   },
 };
 
+static const intel_x86_umask_t intel_arl_skt_lbr_inserts[]={
+  { .uname   = "ANY",
+    .udesc   = "Counts the number of LBR entries recorded. Requires LBRs to be enabled in IA32_LBR_CTL. [This event is alias to MISC_RETIRED.LBR_INSERTS]",
+    .ucode   = 0x0100ull,
+    .uflags  = INTEL_X86_DFL | INTEL_X86_PEBS,
+  },
+};
+
 static const intel_x86_entry_t intel_arl_skt_pe[]={
   { .name   = "ARITH",
     .desc   = "Counts the number of cycles when any of the integer dividers are active.",
@@ -1895,7 +1903,7 @@ static const intel_x86_entry_t intel_arl_skt_pe[]={
     .modmsk = INTEL_V2_ATTRS,
     .cntmsk = 0xffull,
     .ngrp   = 1,
-    .flags  = INTEL_X86_FRONTEND | INTEL_X86_PEBS,
+    .flags  = INTEL_X86_PEBS,
     .numasks= LIBPFM_ARRAY_SIZE(intel_arl_skt_frontend_retired),
     .umasks = intel_arl_skt_frontend_retired,
   },
@@ -1905,7 +1913,7 @@ static const intel_x86_entry_t intel_arl_skt_pe[]={
     .modmsk = INTEL_V2_ATTRS,
     .cntmsk = 0xffull,
     .ngrp   = 1,
-    .flags  = INTEL_X86_FRONTEND | INTEL_X86_PEBS,
+    .flags  = INTEL_X86_PEBS,
     .numasks= LIBPFM_ARRAY_SIZE(intel_arl_skt_frontend_retired_source),
     .umasks = intel_arl_skt_frontend_retired_source,
   },
@@ -2308,6 +2316,16 @@ static const intel_x86_entry_t intel_arl_skt_pe[]={
     .flags  = INTEL_X86_SPEC,
     .numasks= LIBPFM_ARRAY_SIZE(intel_arl_skt_xq_promotion),
     .umasks = intel_arl_skt_xq_promotion,
+  },
+  { .name   = "LBR_INSERTS",
+    .desc   = "Counts the number of LBR entries recorded. Requires LBRs to be enabled in IA32_LBR_CTL. [This event is alias to MISC_RETIRED.LBR_INSERTS]",
+    .code   = 0x00e4,
+    .modmsk = INTEL_V2_ATTRS,
+    .cntmsk = 0xffull,
+    .ngrp   = 1,
+    .flags  = INTEL_X86_PEBS | INTEL_X86_CODE_DUP,
+    .numasks= LIBPFM_ARRAY_SIZE(intel_arl_skt_lbr_inserts),
+    .umasks = intel_arl_skt_lbr_inserts,
   },
 };
 /* 56 events available */

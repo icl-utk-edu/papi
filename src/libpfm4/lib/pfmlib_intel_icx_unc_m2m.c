@@ -40,7 +40,7 @@ display_m2m(void *this, pfmlib_event_desc_t *e, void *val)
 	pfm_snbep_unc_reg_t *reg = val;
 
 	__pfm_vbprintf("[UNC_M2M=0x%"PRIx64" event=0x%x umask=0x%x en=%d "
-		       "inv=%d edge=%d thres=%d ext_umask0x%x] %s\n",
+		       "inv=%d edge=%d thres=%d ext_umask=0x%x] %s\n",
 			reg->val,
 			reg->icx_m2m.unc_event,
 			reg->icx_m2m.unc_umask,
@@ -48,6 +48,7 @@ display_m2m(void *this, pfmlib_event_desc_t *e, void *val)
 			reg->icx_m2m.unc_inv,
 			reg->icx_m2m.unc_edge,
 			reg->icx_m2m.unc_thres,
+			reg->icx_m2m.unc_umask2,
 			pe[e->event].name);
 }
 

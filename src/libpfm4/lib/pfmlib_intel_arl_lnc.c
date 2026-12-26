@@ -56,7 +56,8 @@ pfmlib_pmu_t intel_arl_lnc_support={
 	.pe			= intel_arl_lnc_pe,
 	.atdesc			= intel_x86_mods,
 	.flags			= PFMLIB_PMU_FL_RAW_UMASK
-				| INTEL_X86_PMU_FL_ECMASK,
+				| INTEL_X86_PMU_FL_ECMASK
+				| INTEL_X86_PMU_FL_UMASK2,
 	.cpu_family		= 6,
 	.cpu_models		= arl_lnc_models,
 	.pmu_detect		= pfm_intel_x86_model_detect,

@@ -231,7 +231,7 @@ pfm_nhm_unc_get_encoding(void *this, pfmlib_event_desc_t *e)
 		if (a->type == PFM_ATTR_UMASK)
 			evt_strcat(e->fstr, ":%s", pe[e->event].umasks[a->idx].uname);
 		else if (a->type == PFM_ATTR_RAW_UMASK)
-			evt_strcat(e->fstr, ":0x%x", a->idx);
+			evt_strcat(e->fstr, ":0x%"PRIx64, a->idx);
 	}
 
 	reg.val |= umask << 8;
@@ -254,20 +254,20 @@ pfm_nhm_unc_get_encoding(void *this, pfmlib_event_desc_t *e)
 		idx = e->pattrs[k].idx;
 		switch(idx) {
 		case NHM_UNC_ATTR_E:
-			evt_strcat(e->fstr, ":%s=%lu", nhm_unc_mods[idx].name, reg.nhm_unc.usel_edge);
+			evt_strcat(e->fstr, ":%s=%d", nhm_unc_mods[idx].name, reg.nhm_unc.usel_edge);
 			break;
 		case NHM_UNC_ATTR_I:
-			evt_strcat(e->fstr, ":%s=%lu", nhm_unc_mods[idx].name, reg.nhm_unc.usel_inv);
+			evt_strcat(e->fstr, ":%s=%d", nhm_unc_mods[idx].name, reg.nhm_unc.usel_inv);
 			break;
 		case NHM_UNC_ATTR_C:
-			evt_strcat(e->fstr, ":%s=%lu", nhm_unc_mods[idx].name, reg.nhm_unc.usel_cnt_mask);
+			evt_strcat(e->fstr, ":%s=%d", nhm_unc_mods[idx].name, reg.nhm_unc.usel_cnt_mask);
 			break;
 		case NHM_UNC_ATTR_O:
-			evt_strcat(e->fstr, ":%s=%lu", nhm_unc_mods[idx].name, reg.nhm_unc.usel_occ);
+			evt_strcat(e->fstr, ":%s=%d", nhm_unc_mods[idx].name, reg.nhm_unc.usel_occ);
 			break;
 		}
 	}
-	__pfm_vbprintf("[UNC_PERFEVTSEL=0x%"PRIx64" event=0x%x umask=0x%x en=%d int=%d inv=%d edge=%d occ=%d cnt_msk=%d] %s\n",
+	__pfm_vbprintf("[UNC_PERFEVTSEL=0x%llx event=0x%x umask=0x%x en=%d int=%d inv=%d edge=%d occ=%d cnt_msk=%d] %s\n",
 		reg.val,
 		reg.nhm_unc.usel_event,
 		reg.nhm_unc.usel_umask,
