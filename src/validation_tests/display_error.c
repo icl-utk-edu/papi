@@ -10,9 +10,11 @@ double display_error(long long average,
 		     long long expected,
                      int quiet) {
 
-   double error;
+   double error = 0.0;
 
-   error=(((double)average-expected)/expected)*100.0;
+   if (expected != 0) {
+      error=(((double)average-expected)/expected)*100.0;
+   }
 
    if (!quiet) {
       printf("   Expected: %lld\n", expected);
