@@ -618,7 +618,11 @@ static int _internal_hl_create_components()
          verbose_fprintf(stdout, "PAPI-HL Info: The event \"%s\" will be stored as instantaneous value.\n", requested_event_names[i]);
         }
       }
-
+      //AMD SMI temperature set to instantaneous
+      if( strstr(requested_event_names[i], "amd_smi:::") != NULL &&  strstr(requested_event_names[i], "temp_") != NULL ) {
+         event_type = 1;
+         verbose_fprintf(stdout, "PAPI-HL Info: The event \"%s\" will be stored as instantaneous value.\n", requested_event_names[i]);
+      }
       /* check if event is supported on current machine */
       retval = _internal_hl_checkCounter(requested_event_names[i]);
       if ( retval != PAPI_OK ) {
