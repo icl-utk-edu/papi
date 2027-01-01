@@ -182,8 +182,8 @@ load_cuda_sym( char *status )
 {
     cuda_dlp = dlopen("libcuda.so", RTLD_NOW | RTLD_GLOBAL);
     if (cuda_dlp == NULL) {
-        int count = snprintf(status, PAPI_MAX_STR_LEN, "%s", dlerror());
-        if (count >= PAPI_MAX_STR_LEN) {
+        int count = snprintf(status, PAPI_HUGE_STR_LEN, "%s", dlerror());
+        if (count < 0 || count >= PAPI_HUGE_STR_LEN) {
             SUBDBG("Status string truncated.");
         }
         return -1;
@@ -197,8 +197,8 @@ load_cuda_sym( char *status )
 
     if (!cuda_is_enabled()) {
         const char *message = "dlsym() of CUDA symbols failed";
-        int count = snprintf(status, PAPI_MAX_STR_LEN, "%s", message);
-        if (count >= PAPI_MAX_STR_LEN) {
+        int count = snprintf(status, PAPI_HUGE_STR_LEN, "%s", message);
+        if (count < 0 || count >= PAPI_HUGE_STR_LEN) {
             SUBDBG("Status string truncated.");
         }
         return -1;
@@ -274,8 +274,8 @@ load_nvml_sym( char *status )
 {
     nvml_dlp = dlopen("libnvidia-ml.so", RTLD_NOW | RTLD_GLOBAL);
     if (nvml_dlp == NULL) {
-        int count = snprintf(status, PAPI_MAX_STR_LEN, "%s", dlerror());
-        if (count >= PAPI_MAX_STR_LEN) {
+        int count = snprintf(status, PAPI_HUGE_STR_LEN, "%s", dlerror());
+        if (count < 0 || count >= PAPI_HUGE_STR_LEN) {
             SUBDBG("Status string truncated.");
         }
         return -1;
@@ -288,8 +288,8 @@ load_nvml_sym( char *status )
 
     if (!nvml_is_enabled()) {
         const char *message = "dlsym() of NVML symbols failed";
-        int count = snprintf(status, PAPI_MAX_STR_LEN, "%s", message);
-        if (count >= PAPI_MAX_STR_LEN) {
+        int count = snprintf(status, PAPI_HUGE_STR_LEN, "%s", message);
+        if (count < 0 || count >= PAPI_HUGE_STR_LEN) {
             SUBDBG("Status string truncated.");
         }
         return -1;
