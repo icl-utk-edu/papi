@@ -6549,42 +6549,30 @@ done
 if (test $rocm_found -eq 1 || test $rocp_sdk_found -eq 1); then
     rocm_version=""
 
-    # Check for inconsistent ROCm versions.
+    # Check for ROCm version.
     roc_active_roots=""
-    if (test $rocm_found -eq 1); then
-        roc_active_roots="$roc_active_roots $PAPI_ROCM_ROOT"
-    fi
     if (test $rocp_sdk_found -eq 1); then
         roc_active_roots="$roc_active_roots $PAPI_ROCP_SDK_ROOT"
     fi
+    if (test $rocm_found -eq 1); then
+        roc_active_roots="$roc_active_roots $PAPI_ROCM_ROOT"
+    fi
 
-    roc_version_found=0
-    roc_prev_version=""
-    roc_prev_root=""
+    rocm_version_found=""
     for root in $roc_active_roots
     do
         if test "x$root" != "x"; then
             for probe in "$root/.info/version" "$root/../.info/version" "$root/version.txt"
             do
                 if test -f "$probe"; then
-                    # Whenever else a version is found, we compare it to the previous one.
-                    if test $roc_version_found -eq 1; then
-                        rocm_version=`head -n 1 "$probe" 2>/dev/null`
-                        # If there is a version mismatch, warn the user.
-                        if test "$rocm_version" != "$roc_prev_version"; then
-                            warn_inconsistent_rocm=`echo "
-    ROCm version $rocm_version in $root does not match version $roc_prev_version in $roc_prev_root.
-    Using different ROCm versions could lead to compilation errors."`
-                        fi
-                        roc_prev_version=$rocm_version
-                    # The first time a version is found, we have nothing to which to compare it.
-                    else
-                        roc_prev_version=`head -n 1 "$probe" 2>/dev/null`
-                        roc_version_found=1
-                    fi
-                    roc_prev_root=$root
+                    rocm_version=`head -n 1 "$probe" 2>/dev/null`
+                    rocm_version_found=1
+                    break
                 fi
             done
+            if test "x$rocm_version_found" != "x"; then
+                break
+            fi
         fi
     done
 
@@ -6693,42 +6681,30 @@ fi
 if (test $amd_smi_found -eq 1 || test $rocm_smi_found -eq 1); then
     rocm_version=""
 
-    # Check for inconsistent ROCm versions.
+    # Check for ROCm version.
     smi_active_roots=""
-    if (test $rocm_smi_found -eq 1); then
-        smi_active_roots="$smi_active_roots $PAPI_ROCMSMI_ROOT"
-    fi
     if (test $amd_smi_found -eq 1); then
         smi_active_roots="$smi_active_roots $PAPI_AMDSMI_ROOT"
     fi
+    if (test $rocm_smi_found -eq 1); then
+        smi_active_roots="$smi_active_roots $PAPI_ROCMSMI_ROOT"
+    fi
 
-    smi_version_found=0
-    smi_prev_version=""
-    smi_prev_root=""
+    rocm_version_found=""
     for root in $smi_active_roots
     do
         if test "x$root" != "x"; then
             for probe in "$root/.info/version" "$root/../.info/version" "$root/version.txt"
             do
                 if test -f "$probe"; then
-                    # Whenever else a version is found, we compare it to the previous one.
-                    if test $smi_version_found -eq 1; then
-                        rocm_version=`head -n 1 "$probe" 2>/dev/null`
-                        # If there is a version mismatch, warn the user.
-                        if test "$rocm_version" != "$smi_prev_version"; then
-                            warn_inconsistent_rocm=`echo "
-    ROCm version $rocm_version in $root does not match version $smi_prev_version in $smi_prev_root.
-    Using different ROCm versions could lead to compilation errors."`
-                        fi
-                        smi_prev_version=$rocm_version
-                    # The first time a version is found, we have nothing to which to compare it.
-                    else
-                        smi_prev_version=`head -n 1 "$probe" 2>/dev/null`
-                        smi_version_found=1
-                    fi
-                    smi_prev_root=$root
+                    rocm_version=`head -n 1 "$probe" 2>/dev/null`
+                    rocm_version_found=1
+                    break
                 fi
             done
+            if test "x$rocm_version_found" != "x"; then
+                break
+            fi
         fi
     done
 
@@ -8515,11 +8491,6 @@ if test -n "$ac_unrecognized_opts" && test "$enable_option_checking" != no; then
 $as_echo "$as_me: WARNING: unrecognized options: $ac_unrecognized_opts" >&2;}
 fi
 
-
-if test "x$warn_inconsistent_rocm" != "x"; then
-  { $as_echo "$as_me:${as_lineno-$LINENO}: WARNING: $warn_inconsistent_rocm" >&5
-$as_echo "$as_me: WARNING: $warn_inconsistent_rocm" >&2;}
-fi
 
 if test "x$info_roc_version" != "x"; then
   { $as_echo "$as_me:${as_lineno-$LINENO}: WARNING: $info_roc_version" >&5
