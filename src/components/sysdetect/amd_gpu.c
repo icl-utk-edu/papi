@@ -254,8 +254,8 @@ load_hsa_sym( char *status )
 
     hsa_dlp = dlopen(pathname, RTLD_NOW | RTLD_GLOBAL);
     if (hsa_dlp == NULL) {
-        int count = snprintf(status, PAPI_MAX_STR_LEN, "%s", dlerror());
-        if (count >= PAPI_MAX_STR_LEN) {
+        int count = snprintf(status, PAPI_HUGE_STR_LEN, "%s", dlerror());
+        if (count < 0 || count >= PAPI_HUGE_STR_LEN) {
             SUBDBG("Status string truncated.");
         }
         return -1;
@@ -272,8 +272,8 @@ load_hsa_sym( char *status )
     if (!hsa_is_enabled() || (*hsa_initPtr)()) {
         const char *message = "dlsym() of HSA symbols failed or hsa_init() "
                               "failed";
-        int count = snprintf(status, PAPI_MAX_STR_LEN, "%s", message);
-        if (count >= PAPI_MAX_STR_LEN) {
+        int count = snprintf(status, PAPI_HUGE_STR_LEN, "%s", message);
+        if (count < 0 || count >= PAPI_HUGE_STR_LEN) {
             SUBDBG("Status string truncated.");
         }
         return -1;
@@ -427,7 +427,7 @@ load_smi_sym( char *status )
     const char *error_message = NULL;
     if (str_len < 0 || (size_t) str_len >= sizeof(path_to_smi)) {
         error_message = "The path to the smi library is greater than PATH_MAX.";
-        set_status(status, PAPI_MAX_STR_LEN, error_message);
+        set_status(status, PAPI_HUGE_STR_LEN, error_message);
 
         return PAPI_EBUF; 
     }
@@ -435,7 +435,7 @@ load_smi_sym( char *status )
     smi_dlp = dlopen(path_to_smi, RTLD_NOW | RTLD_GLOBAL);
     if (smi_dlp == NULL) {
         error_message = dlerror();
-        set_status(status, PAPI_MAX_STR_LEN, error_message);
+        set_status(status, PAPI_HUGE_STR_LEN, error_message);
 
         return PAPI_ESYS;
     }
@@ -450,7 +450,7 @@ load_smi_sym( char *status )
 
     if (!smi_is_enabled()) {
         error_message = "Failed to load smi symbols.";
-        set_status(status, PAPI_MAX_STR_LEN, error_message);
+        set_status(status, PAPI_HUGE_STR_LEN, error_message);
         unload_smi_sym();
 
         return PAPI_ESYS;
@@ -458,7 +458,7 @@ load_smi_sym( char *status )
 
     if ((*smi_initPtr)(init_flags)) {
         error_message = "Failed to initialize the smi library.";
-        set_status(status, PAPI_MAX_STR_LEN, error_message);
+        set_status(status, PAPI_HUGE_STR_LEN, error_message);
         unload_smi_sym();
 
         return PAPI_ESYS;
