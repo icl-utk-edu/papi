@@ -141,11 +141,12 @@ pfm_perf_raw_match_event(void *this, pfmlib_event_desc_t *d, const char *e, cons
 	uint64_t code;
 	char *endptr = NULL;
 
-	if (*s != 'r'  || !isxdigit(*(s+1)))
+	if (*s != 'r'  || !isxdigit((unsigned char)*(s+1)))
 		return 1;
 
+	errno = 0;
 	code = strtoull(s+1, &endptr, 16);
-	if (code == ULLONG_MAX || errno == ERANGE|| (endptr && *endptr))
+	if ((code == ULLONG_MAX && errno == ERANGE) || (endptr && *endptr))
 		return 1;
 
 	/*

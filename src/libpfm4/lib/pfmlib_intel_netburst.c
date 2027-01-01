@@ -64,10 +64,10 @@ netburst_display_reg(pfmlib_event_desc_t *e)
 	escr.val = e->codes[0];
 	cccr.val = e->codes[1];
 
-	__pfm_vbprintf("[0x%"PRIx64" 0x%"PRIx64" 0x%"PRIx64" usr=%d os=%d tag_ena=%d tag_val=%d "
+	__pfm_vbprintf("[0x%llx 0x%llx 0x%"PRIx64" usr=%d os=%d tag_ena=%d tag_val=%d "
 		       "evmask=0x%x evsel=0x%x escr_sel=0x%x comp=%d cmpl=%d thr=%d e=%d",
-			escr,
-			cccr,
+			escr.val,
+			cccr.val,
 			e->codes[2], /* perf_event code */
 			escr.bits.t0_usr, /* t1 is identical */
 			escr.bits.t0_os,  /* t1 is identical */
@@ -98,8 +98,12 @@ netburst_add_defaults(pfmlib_event_desc_t *e, unsigned int *evmask)
 	}
 	return PFM_ERR_ATTR;
 found:
-	*evmask = 1 << netburst_events[e->event].event_masks[i].bit;
 	n = e->nattrs;
+	if (n >= PFMLIB_MAX_ATTRS) {
+		DPRINT("too many attributes\n");
+		return PFM_ERR_TOOMANY;
+	}
+	*evmask = 1 << netburst_events[e->event].event_masks[i].bit;
 	e->attrs[n].id = i;
 	e->attrs[n].ival = i;
 	e->nattrs = n+1;
@@ -238,11 +242,11 @@ pfm_netburst_get_encoding(void *this, pfmlib_event_desc_t *e)
 		}
 	}
 
-	evt_strcat(e->fstr, ":%s=%lu", netburst_mods[NETBURST_ATTR_K].name, escr.bits.t0_os);
-	evt_strcat(e->fstr, ":%s=%lu", netburst_mods[NETBURST_ATTR_U].name, escr.bits.t0_usr);
-	evt_strcat(e->fstr, ":%s=%lu", netburst_mods[NETBURST_ATTR_E].name, cccr.bits.edge);
-	evt_strcat(e->fstr, ":%s=%lu", netburst_mods[NETBURST_ATTR_C].name, cccr.bits.complement);
-	evt_strcat(e->fstr, ":%s=%lu", netburst_mods[NETBURST_ATTR_T].name, cccr.bits.threshold);
+	evt_strcat(e->fstr, ":%s=%d", netburst_mods[NETBURST_ATTR_K].name, escr.bits.t0_os);
+	evt_strcat(e->fstr, ":%s=%d", netburst_mods[NETBURST_ATTR_U].name, escr.bits.t0_usr);
+	evt_strcat(e->fstr, ":%s=%d", netburst_mods[NETBURST_ATTR_E].name, cccr.bits.edge);
+	evt_strcat(e->fstr, ":%s=%d", netburst_mods[NETBURST_ATTR_C].name, cccr.bits.complement);
+	evt_strcat(e->fstr, ":%s=%d", netburst_mods[NETBURST_ATTR_T].name, cccr.bits.threshold);
 
 	e->count = 2;
 	e->codes[0] = escr.val;

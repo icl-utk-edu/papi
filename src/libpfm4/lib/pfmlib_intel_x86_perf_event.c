@@ -53,6 +53,27 @@ has_ldlat(void *this, pfmlib_event_desc_t *e)
 	return 0;
 }
 
+static int
+has_fe_um(void *this, pfmlib_event_desc_t *e)
+{
+	pfmlib_event_attr_info_t *a;
+	int i;
+
+	for (i = 0; i < e->nattrs; i++) {
+		a = attr(e, i);
+
+		if (a->ctrl != PFM_ATTR_CTRL_PMU)
+			continue;
+
+		if (a->type != PFM_ATTR_UMASK)
+			continue;
+
+		if (intel_x86_uflag(this, e->event, a->idx, INTEL_X86_FRONTEND))
+			return 1;
+	}
+	return 0;
+}
+
 int
 pfm_intel_x86_get_perf_encoding(void *this, pfmlib_event_desc_t *e)
 {
@@ -128,8 +149,14 @@ pfm_intel_x86_get_perf_encoding(void *this, pfmlib_event_desc_t *e)
 		 * takes two MSRs. Lower level returns two codes:
 		 * - codes[0] goes to regular counter config
 		 * - codes[1] goes into extra MSR
+		 *
+		 * On SPR, some events require specific values loaded
+		 * into MSR_FRONTEND_RETIRED which is passed via config1.
+		 * These events have FL_FRONTEND set on the umask which
+		 * requires the extra MSR (tested by has_fe_um()).
 		 */
-		if (intel_x86_eflag(this, e->event, INTEL_X86_FRONTEND)) {
+		if (intel_x86_eflag(this, e->event, INTEL_X86_FRONTEND)
+		    || has_fe_um(this, e)) {
 			if (e->count != 2) {
 				DPRINT("perf_encoding: frontend_retired=1 count=%d\n", e->count);
 				return PFM_ERR_INVAL;

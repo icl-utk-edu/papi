@@ -43,6 +43,7 @@ const pfmlib_attr_desc_t intel_x86_mods[]={
 	PFM_ATTR_B("intx", "monitor only inside transactional memory region"),
 	PFM_ATTR_B("intxcp", "do not count occurrences inside aborted transactional memory region"),
 	PFM_ATTR_I("fe_thres", "frontend bubble latency threshold in cycles ([1-4095]"),
+	PFM_ATTR_B("eq", "counter-mask equality"),
 	PFM_ATTR_NULL /* end-marker to avoid exporting number of entries */
 };
 
@@ -59,6 +60,7 @@ cpuid(unsigned int op, unsigned int *a, unsigned int *b, unsigned int *c, unsign
 static void
 pfm_intel_x86_display_reg(void *this, pfmlib_event_desc_t *e)
 {
+	pfmlib_pmu_t *pmu = this;
 	const intel_x86_entry_t *pe = this_pe(this);
 	pfm_intel_x86_reg_t reg;
 	int i;
@@ -68,7 +70,7 @@ pfm_intel_x86_display_reg(void *this, pfmlib_event_desc_t *e)
 	/*
 	 * handle generic counters
 	 */
-	__pfm_vbprintf("[0x%"PRIx64" event_sel=0x%x umask=0x%x os=%d usr=%d "
+	__pfm_vbprintf("[0x%llx event_sel=0x%x umask=0x%x os=%d usr=%d "
 		       "en=%d int=%d inv=%d edge=%d cnt_mask=%d",
 			reg.val,
 			reg.sel_event_select,
@@ -83,6 +85,12 @@ pfm_intel_x86_display_reg(void *this, pfmlib_event_desc_t *e)
 
 	if (pe[e->event].modmsk & _INTEL_X86_ATTR_T)
 		__pfm_vbprintf(" any=%d", reg.sel_anythr);
+
+	if (pe[e->event].modmsk & _INTEL_X86_ATTR_EQ)
+		__pfm_vbprintf(" eq=%d", reg.sel_eq);
+
+	if (pmu->flags & INTEL_X86_PMU_FL_UMASK2)
+		__pfm_vbprintf(" umask2=0x%x", reg.sel_unit_mask2);
 
 	__pfm_vbprintf("]");
 
@@ -242,6 +250,10 @@ pfm_intel_x86_add_defaults(void *this, pfmlib_event_desc_t *e,
 
 			/* umask is default for group */
 			if (intel_x86_uflag(this, e->event, idx, INTEL_X86_DFL)) {
+				if (k >= PFMLIB_MAX_ATTRS) {
+					DPRINT("too many attributes\n");
+					return PFM_ERR_TOOMANY;
+				}
 				DPRINT("added default %s for group %d j=%d idx=%d ucode=0x%"PRIx64"\n",
 					ent->umasks[idx].uname,
 					i,	
@@ -371,7 +383,7 @@ pfm_intel_x86_encode_gen(void *this, pfmlib_event_desc_t *e)
 	const intel_x86_entry_t *pe;
 	pfm_intel_x86_reg_t reg, reg2;
 	unsigned int grpmsk, ugrpmsk = 0;
-	uint64_t umask1, umask2, ucode, last_ucode = ~0ULL;
+	uint64_t umask_evt, umask_sub, ucode, last_ucode = ~0ULL;
 	unsigned int modhw = 0;
 	unsigned int plmmsk = 0;
 	int umodmsk = 0, modmsk_r = 0;
@@ -381,8 +393,10 @@ pfm_intel_x86_encode_gen(void *this, pfmlib_event_desc_t *e)
 	unsigned short max_grpid = INTEL_X86_MAX_GRPID;
 	unsigned short last_grpid =  INTEL_X86_MAX_GRPID;
 	unsigned short req_grpid;
-	unsigned int ldlat = 0, ldlat_um = 0;
+	unsigned int ldlat = 0, ldlat_um = 0, ldlat_passed = 0;
 	unsigned int fe_thr= 0, fe_thr_um = 0;
+	int fe_um = 0;
+	uint64_t fe_um_val = 0;
 	int excl_grp_but_0 = -1;
 	int grpcounts[INTEL_X86_NUM_GRP];
 	int req_grps[INTEL_X86_NUM_GRP];
@@ -404,8 +418,8 @@ pfm_intel_x86_encode_gen(void *this, pfmlib_event_desc_t *e)
 	grpmsk = (1 << pe[e->event].ngrp)-1;
 
 	/* take into account hardcoded umask */
-	umask1 = (reg.val >> 8) & 0xff;
-	umask2 = 0;
+	umask_evt = reg.sel_unit_mask;
+	umask_sub = 0;
 
 	modmsk_r = pe[e->event].modmsk_req;
 
@@ -488,7 +502,10 @@ pfm_intel_x86_encode_gen(void *this, pfmlib_event_desc_t *e)
 			last_grpid= grpid;
 			ucode     = pe[e->event].umasks[a->idx].ucode;
 			modhw    |= pe[e->event].umasks[a->idx].modhw;
-			umask2   |= ucode >> 8;
+
+			/* may contain more than the 8-bit umask due to hardcoded modifiers */
+			umask_sub|= ucode >> 8;
+
 			ugrpmsk  |= 1 << pe[e->event].umasks[a->idx].grpid;
 
 			modmsk_r |= pe[e->event].umasks[a->idx].umodmsk_req;
@@ -500,17 +517,29 @@ pfm_intel_x86_encode_gen(void *this, pfmlib_event_desc_t *e)
 				}
 				last_ucode = ucode & 0xff;
 				reg.sel_event_select = last_ucode;
+				if (intel_x86_eflag(this, e->event, INTEL_X86_FRONTEND)) {
+					umask_evt = (ucode >> 8) & 0xff;
+					reg.sel_unit_mask = umask_evt;
+					umask_sub = pe[e->event].umasks[a->idx].ufilters[0];
+				}
+
 			}
 		} else if (a->type == PFM_ATTR_RAW_UMASK) {
 			int ofr_bits = 8;
 			uint64_t rmask;
+			int use_umask2 = 0;
 
 			/* set limit on width of raw umask */
 			if (intel_x86_eflag(this, e->event, INTEL_X86_NHM_OFFCORE)) {
 				ofr_bits = 38;
 				if (e->pmu->pmu == PFM_PMU_INTEL_WSM || e->pmu->pmu == PFM_PMU_INTEL_WSM_DP)
 					ofr_bits = 16;
+			} else if (pmu->flags & INTEL_X86_PMU_FL_UMASK2) {
+				/* expects 16-bit umask encoded contiguously */
+				ofr_bits = 16;
+				use_umask2 = 1;
 			}
+
 			rmask = (1ULL << ofr_bits) - 1;
 
 			if (a->idx & ~rmask) {
@@ -518,8 +547,17 @@ pfm_intel_x86_encode_gen(void *this, pfmlib_event_desc_t *e)
 				return PFM_ERR_ATTR;
 			}
 
-			/* override umask */
-			umask2  = a->idx & rmask;
+			/*
+			 * override value
+			 * a->idx contain raw umask value
+			 * umask_sub may contain more than 8-bit due due OCR
+			 * umask2 encoded as for the hw at this stage (bits 40-47)
+			 */
+			if (use_umask2)
+				umask_sub = (a->idx & 0xffULL) | ((a->idx & 0xff00ULL) << 24);
+			else
+				umask_sub = a->idx & rmask;
+
 			ugrpmsk = grpmsk;
 		} else {
 			uint64_t ival = e->attrs[k].ival;
@@ -557,6 +595,7 @@ pfm_intel_x86_encode_gen(void *this, pfmlib_event_desc_t *e)
 					if (ival < 1 || ival > 65535)
 						return PFM_ERR_ATTR_VAL;
 					ldlat = ival;
+					ldlat_passed = 1;
 					break;
 				case INTEL_X86_ATTR_INTX: /* in_tx */
 					reg.sel_intx = !!ival;
@@ -571,6 +610,10 @@ pfm_intel_x86_encode_gen(void *this, pfmlib_event_desc_t *e)
 						return PFM_ERR_ATTR_VAL;
 					fe_thr = ival;
 					umodmsk |= _INTEL_X86_ATTR_FETHR;
+					break;
+				case INTEL_X86_ATTR_EQ: /* counter-mask equality */
+					reg.sel_eq = !!ival;
+					umodmsk |= _INTEL_X86_ATTR_EQ;
 					break;
 			}
 		}
@@ -597,8 +640,12 @@ pfm_intel_x86_encode_gen(void *this, pfmlib_event_desc_t *e)
 	 * it encodes to the same same value as the hardcoded value. That allows
 	 * use to prase a FQESTR (fully-qualified event string) as returned by
 	 * the library
+	 *
+	 * umask_sub may contain more than an 8=bit umask in case of hardcoded
+	 * modifiers or OCR handling (incl. raw umask)
 	 */
-	reg2.val = (umask1 | umask2)  << 8;
+	reg2.val = (umask_evt | umask_sub) << 8;
+
 	if (mdhw(modhw, umodmsk, ATTR_I) && reg2.sel_inv != reg.sel_inv)
 		return PFM_ERR_ATTR_SET;
 	if (mdhw(modhw, umodmsk, ATTR_E) && reg2.sel_edge != reg.sel_edge)
@@ -614,6 +661,8 @@ pfm_intel_x86_encode_gen(void *this, pfmlib_event_desc_t *e)
 	if (mdhw(modhw, umodmsk, ATTR_INTX) && reg2.sel_intx != reg.sel_intx)
 		return PFM_ERR_ATTR_SET;
 	if (mdhw(modhw, umodmsk, ATTR_INTXCP) && reg2.sel_intxcp != reg.sel_intxcp)
+		return PFM_ERR_ATTR_SET;
+	if (mdhw(modhw, umodmsk, ATTR_EQ) && reg2.sel_eq != reg.sel_eq)
 		return PFM_ERR_ATTR_SET;
 
 	/*
@@ -632,7 +681,7 @@ pfm_intel_x86_encode_gen(void *this, pfmlib_event_desc_t *e)
 	 */
 	if ((ugrpmsk != grpmsk && !intel_x86_eflag(this, e->event, INTEL_X86_GRP_EXCL)) || ugrpmsk == 0) {
 		ugrpmsk ^= grpmsk;
-		ret = pfm_intel_x86_add_defaults(this, e, ugrpmsk, &umask2, max_grpid, excl_grp_but_0);
+		ret = pfm_intel_x86_add_defaults(this, e, ugrpmsk, &umask_sub, max_grpid, excl_grp_but_0);
 		if (ret != PFM_SUCCESS)
 			return ret;
 	}
@@ -680,14 +729,20 @@ pfm_intel_x86_encode_gen(void *this, pfmlib_event_desc_t *e)
 		a = attr(e, k);
 		if (a->ctrl != PFM_ATTR_CTRL_PMU)
 			continue;
-		if (a->type == PFM_ATTR_UMASK)
+		if (a->type == PFM_ATTR_UMASK) {
 			evt_strcat(e->fstr, ":%s", pe[e->event].umasks[a->idx].uname);
-		else if (a->type == PFM_ATTR_RAW_UMASK)
-			evt_strcat(e->fstr, ":0x%x", a->idx);
+			if (!intel_x86_eflag(this, e->event, INTEL_X86_FRONTEND)
+			    && intel_x86_uflag(this, e->event, a->idx, INTEL_X86_FRONTEND)) {
+				fe_um = 1;
+				fe_um_val |= pe[e->event].umasks[a->idx].ufilters[0];
+			}
+		} else if (a->type == PFM_ATTR_RAW_UMASK)
+			evt_strcat(e->fstr, ":0x%x", (unsigned int)a->idx);
 	}
 
-	if (intel_x86_eflag(this, e->event, INTEL_X86_FRONTEND)) {
-		uint64_t um_thr = (umask2 >> 8) & 0xfff; /* threshold from umask */
+	if (intel_x86_eflag(this, e->event, INTEL_X86_FRONTEND) || fe_um) {
+		uint64_t *fe_val = fe_um ? &fe_um_val : &umask_sub;
+		uint64_t um_thr = (*fe_val >> 8) & 0xfff; /* threshold from umask */
 
 		DPRINT("um_thr=0x%"PRIx64 " fe_thr=%u thr_um=%u modhw=0x%x umodhw=0x%x\n", um_thr, fe_thr, fe_thr_um, modhw, umodmsk);
 		/* umask expects a fe_thres modifier */
@@ -703,8 +758,8 @@ pfm_intel_x86_encode_gen(void *this, pfmlib_event_desc_t *e)
 			} else if (fe_thr == 0) {
 				fe_thr = INTEL_X86_FETHR_DEFAULT;
 			}
-			umask2 &= ~((0xfffULL) << 8);
-			umask2 |= fe_thr << 8;
+			*fe_val &= ~((0xfffULL) << 8);
+			*fe_val |= fe_thr << 8;
 		}
 	}
 
@@ -713,14 +768,18 @@ pfm_intel_x86_encode_gen(void *this, pfmlib_event_desc_t *e)
 	 */
 	if (intel_x86_eflag(this, e->event, INTEL_X86_NHM_OFFCORE)
 	    || intel_x86_eflag(this, e->event, INTEL_X86_FRONTEND)) {
-		e->codes[1] = umask2;
+		e->codes[1] = umask_sub;
 		e->count = 2;
-		umask2 = 0;
+		umask_sub = 0;
+	} else if (fe_um) {
+		/* MSR holding this value is not encoded but is MSR_FRONTEND 0x3f7 */
+		e->codes[1] = fe_um_val;
+		e->count = 2;
 	} else {
 		e->count = 1;
 	}
 
-	if (ldlat && !ldlat_um) {
+	if (ldlat_passed && ldlat && !ldlat_um) {
 		DPRINT("passed ldlat= but not using ldlat umask\n");
 		return PFM_ERR_ATTR;
 	}
@@ -728,10 +787,11 @@ pfm_intel_x86_encode_gen(void *this, pfmlib_event_desc_t *e)
 	/*
 	 * force a default ldlat (will not appear in display_reg)
 	 */
-	if (ldlat_um && !ldlat) {
+	if (ldlat_um && !ldlat_passed) {
 		DPRINT("missing ldlat= for umask, forcing to default %d cycles\n", INTEL_X86_LDLAT_DEFAULT);
 		ldlat = INTEL_X86_LDLAT_DEFAULT;
 	}
+	DPRINT("ldlat=%u ldlat_um=%u ldlat_passed=%u\n", ldlat, ldlat_um, ldlat_passed);
 
 	if (ldlat && ldlat_um) {
 		e->codes[1] = ldlat;
@@ -739,7 +799,7 @@ pfm_intel_x86_encode_gen(void *this, pfmlib_event_desc_t *e)
 	}
 
 	/* take into account hardcoded modifiers, so use or on reg.val */
-	reg.val     |= (umask1 | umask2)  << 8;
+	reg.val     |= (umask_evt | umask_sub)  << 8;
 
 	reg.sel_en   = 1; /* force enable bit to 1 */
 	reg.sel_int  = 1; /* force APIC int to 1 */
@@ -774,34 +834,38 @@ pfm_intel_x86_encode_gen(void *this, pfmlib_event_desc_t *e)
 		id = e->pattrs[k].idx;
 		switch(id) {
 		case INTEL_X86_ATTR_U:
-			evt_strcat(e->fstr, ":%s=%lu", intel_x86_mods[id].name, reg.sel_usr);
+			evt_strcat(e->fstr, ":%s=%d", intel_x86_mods[id].name, reg.sel_usr);
 			break;
 		case INTEL_X86_ATTR_K:
-			evt_strcat(e->fstr, ":%s=%lu", intel_x86_mods[id].name, reg.sel_os);
+			evt_strcat(e->fstr, ":%s=%d", intel_x86_mods[id].name, reg.sel_os);
 			break;
 		case INTEL_X86_ATTR_E:
-			evt_strcat(e->fstr, ":%s=%lu", intel_x86_mods[id].name, reg.sel_edge);
+			evt_strcat(e->fstr, ":%s=%d", intel_x86_mods[id].name, reg.sel_edge);
 			break;
 		case INTEL_X86_ATTR_I:
-			evt_strcat(e->fstr, ":%s=%lu", intel_x86_mods[id].name, reg.sel_inv);
+			evt_strcat(e->fstr, ":%s=%d", intel_x86_mods[id].name, reg.sel_inv);
 			break;
 		case INTEL_X86_ATTR_C:
-			evt_strcat(e->fstr, ":%s=%lu", intel_x86_mods[id].name, reg.sel_cnt_mask);
+			evt_strcat(e->fstr, ":%s=%d", intel_x86_mods[id].name, reg.sel_cnt_mask);
 			break;
 		case INTEL_X86_ATTR_T:
-			evt_strcat(e->fstr, ":%s=%lu", intel_x86_mods[id].name, reg.sel_anythr);
+			evt_strcat(e->fstr, ":%s=%d", intel_x86_mods[id].name, reg.sel_anythr);
 			break;
 		case INTEL_X86_ATTR_LDLAT:
-			evt_strcat(e->fstr, ":%s=%d", intel_x86_mods[id].name, ldlat);
+			if (ldlat)
+				evt_strcat(e->fstr, ":%s=%d", intel_x86_mods[id].name, ldlat);
 			break;
 		case INTEL_X86_ATTR_INTX:
-			evt_strcat(e->fstr, ":%s=%lu", intel_x86_mods[id].name, reg.sel_intx);
+			evt_strcat(e->fstr, ":%s=%d", intel_x86_mods[id].name, reg.sel_intx);
 			break;
 		case INTEL_X86_ATTR_INTXCP:
-			evt_strcat(e->fstr, ":%s=%lu", intel_x86_mods[id].name, reg.sel_intxcp);
+			evt_strcat(e->fstr, ":%s=%d", intel_x86_mods[id].name, reg.sel_intxcp);
 			break;
 		case INTEL_X86_ATTR_FETHR:
-			evt_strcat(e->fstr, ":%s=%lu", intel_x86_mods[id].name, fe_thr);
+			evt_strcat(e->fstr, ":%s=%u", intel_x86_mods[id].name, fe_thr);
+			break;
+		case INTEL_X86_ATTR_EQ:
+			evt_strcat(e->fstr, ":%s=%d", intel_x86_mods[id].name, reg.sel_eq);
 			break;
 		}
 	}

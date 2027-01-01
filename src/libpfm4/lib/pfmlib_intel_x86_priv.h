@@ -120,7 +120,12 @@ typedef union pfm_intel_x86_reg {
 		unsigned long sel_cnt_mask:8;		/* counter mask */
 		unsigned long sel_intx:1;		/* only in tx region */
 		unsigned long sel_intxcp:1;		/* excl. aborted tx region */
-		unsigned long sel_res2:30;
+		unsigned long sel_ar:1;			/* Adaptive Record (v4+) */
+		unsigned long sel_lel:1;		/* LBR event logging (v6+) */
+		unsigned long sel_eq:1;			/* equal counter mask (v6+) */
+		unsigned long sel_res1:3;		/* reserved */
+		unsigned long sel_unit_mask2:8;		/* unit mask extension (v6+) */
+		unsigned long sel_res2:16;		/* reserved */
 	} perfevtsel;
 
 	struct {
@@ -171,6 +176,7 @@ typedef union pfm_intel_x86_reg {
 #define INTEL_X86_ATTR_INTX	7 /* in transaction */
 #define INTEL_X86_ATTR_INTXCP	8 /* not aborted transaction */
 #define INTEL_X86_ATTR_FETHR	9 /* precise frontend latency theshold */
+#define INTEL_X86_ATTR_EQ	10 /* counter mask equality (v6+) */
 
 #define _INTEL_X86_ATTR_U	(1 << INTEL_X86_ATTR_U)
 #define _INTEL_X86_ATTR_K	(1 << INTEL_X86_ATTR_K)
@@ -182,6 +188,7 @@ typedef union pfm_intel_x86_reg {
 #define _INTEL_X86_ATTR_INTXCP	(1 << INTEL_X86_ATTR_INTXCP)
 #define _INTEL_X86_ATTR_LDLAT	(1 << INTEL_X86_ATTR_LDLAT)
 #define _INTEL_X86_ATTR_FETHR	(1 << INTEL_X86_ATTR_FETHR)
+#define _INTEL_X86_ATTR_EQ	(1 << INTEL_X86_ATTR_EQ)
 
 #define INTEL_X86_ATTRS \
 	(_INTEL_X86_ATTR_I|_INTEL_X86_ATTR_E|_INTEL_X86_ATTR_C|_INTEL_X86_ATTR_U|_INTEL_X86_ATTR_K)
@@ -193,10 +200,12 @@ typedef union pfm_intel_x86_reg {
 #define INTEL_V3_ATTRS 		(INTEL_V2_ATTRS|_INTEL_X86_ATTR_T)
 #define INTEL_V4_ATTRS 		(INTEL_V3_ATTRS | _INTEL_X86_ATTR_INTX | _INTEL_X86_ATTR_INTXCP)
 #define INTEL_V5_ATTRS 		(INTEL_V2_ATTRS | _INTEL_X86_ATTR_INTX | _INTEL_X86_ATTR_INTXCP)
+#define INTEL_V6_ATTRS 		(INTEL_V5_ATTRS | _INTEL_X86_ATTR_EQ)
 #define INTEL_SKL_FE_ATTRS 	(INTEL_V2_ATTRS         |\
 				 _INTEL_X86_ATTR_INTX   |\
 				 _INTEL_X86_ATTR_INTXCP |\
 				 _INTEL_X86_ATTR_FETHR)
+#define INTEL_V6_FE_ATTRS 	(INTEL_SKL_FE_ATTRS | _INTEL_X86_ATTR_EQ)
 
 /* let's define some handy shortcuts! */
 #define sel_event_select perfevtsel.sel_event_select
@@ -212,6 +221,8 @@ typedef union pfm_intel_x86_reg {
 #define sel_anythr	 perfevtsel.sel_anythr
 #define sel_intx	 perfevtsel.sel_intx
 #define sel_intxcp	 perfevtsel.sel_intxcp
+#define sel_eq		 perfevtsel.sel_eq
+#define sel_unit_mask2	 perfevtsel.sel_unit_mask2
 
 /*
  * shift relative to start of register
@@ -220,10 +231,13 @@ typedef union pfm_intel_x86_reg {
 #define INTEL_X86_ANY_BIT	21
 #define INTEL_X86_INV_BIT	23
 #define INTEL_X86_CMASK_BIT	24
+#define INTEL_X86_EQ_BIT	36
+#define INTEL_X86_UMASK2_BIT	40
 
-#define INTEL_X86_MOD_EDGE	(1 << INTEL_X86_EDGE_BIT)
-#define INTEL_X86_MOD_ANY	(1 << INTEL_X86_ANY_BIT)
-#define INTEL_X86_MOD_INV	(1 << INTEL_X86_INV_BIT)
+#define INTEL_X86_MOD_EDGE	(1ULL << INTEL_X86_EDGE_BIT)
+#define INTEL_X86_MOD_ANY	(1ULL << INTEL_X86_ANY_BIT)
+#define INTEL_X86_MOD_INV	(1ULL << INTEL_X86_INV_BIT)
+#define INTEL_X86_MOD_EQ	(1ULL << INTEL_X86_EQ_BIT)
 
 /* intel x86 core PMU supported plm */
 #define INTEL_X86_PLM	(PFM_PLM0|PFM_PLM3)
@@ -233,6 +247,7 @@ typedef union pfm_intel_x86_reg {
  */
 #define INTEL_X86_PMU_FL_ECMASK  0x10000 /* edge requires cmask >=1 */
 #define INTEL_X86_PMU_FL_EXTPEBS 0x20000 /* PMU supports ExtendedPEBS */
+#define INTEL_X86_PMU_FL_UMASK2  0x40000 /* PMU supports extended 16-bit umask (umask2) */
 
 /*
  * default ldlat value for PEBS-LL events. Used when ldlat= is missing

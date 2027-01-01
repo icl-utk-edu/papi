@@ -283,13 +283,13 @@ pfm_arm_get_encoding(void *this, pfmlib_event_desc_t *e)
 		idx = e->pattrs[i].idx;
 		switch(idx) {
 		case ARM_ATTR_K:
-			evt_strcat(e->fstr, ":%s=%lu", arm_mods[idx].name, !reg.evtsel.excl_pl1);
+			evt_strcat(e->fstr, ":%s=%d", arm_mods[idx].name, !reg.evtsel.excl_pl1);
 			break;
 		case ARM_ATTR_U:
-			evt_strcat(e->fstr, ":%s=%lu", arm_mods[idx].name, !reg.evtsel.excl_usr);
+			evt_strcat(e->fstr, ":%s=%d", arm_mods[idx].name, !reg.evtsel.excl_usr);
 			break;
 		case ARM_ATTR_HV:
-			evt_strcat(e->fstr, ":%s=%lu", arm_mods[idx].name, !reg.evtsel.excl_hyp);
+			evt_strcat(e->fstr, ":%s=%d", arm_mods[idx].name, !reg.evtsel.excl_hyp);
 			break;
 		}
 	}

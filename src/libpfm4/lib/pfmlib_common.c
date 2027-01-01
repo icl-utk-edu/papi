@@ -295,6 +295,9 @@ static pfmlib_pmu_t *pfmlib_pmus[]=
 	&intel_gnr_unc_imc11_support,
 	&intel_adl_glc_support,
 	&intel_adl_grt_support,
+	&intel_arl_crt_support,
+	&intel_arl_lnc_support,
+	&intel_arl_skt_support,
 	&intel_rapl_support,
 	&intel_snbep_unc_cb0_support,
 	&intel_snbep_unc_cb1_support,
@@ -915,9 +918,7 @@ pfmlib_config_t pfm_cfg;
 static inline pfmlib_pmu_t *
 pfmlib_node_to_pmu(pfmlib_node_t *n)
 {
-	unsigned char *p = (void *)n;
-	unsigned char *offs = (void *)offsetof(pfmlib_pmu_t, node);
-	return (pfmlib_pmu_t *)(p - offs);
+	return (pfmlib_pmu_t *)((char *)n - offsetof(pfmlib_pmu_t, node));
 }
 
 void
@@ -955,9 +956,9 @@ int
 pfmlib_getl(char **buffer, size_t *len, FILE *fp)
 {
 #define	GETL_DFL_LEN	32
-	char *b;
+	char *b, *tmp;
 	int c;
-	size_t maxsz, maxi, d, i = 0;
+	size_t maxsz, newsz, i = 0;
 
 	if (!len || !fp || !buffer || (*buffer && *len < 2))
 		return -1;
@@ -968,36 +969,29 @@ pfmlib_getl(char **buffer, size_t *len, FILE *fp)
 		*len = 0;
 
 	maxsz = *len;
-	maxi = maxsz - 2;
 
 	while ((c = fgetc(fp)) != EOF) {
-		if (maxsz == 0 || i == maxi) {
-			if (maxsz == 0)
-				maxsz = GETL_DFL_LEN;
-			else
-				maxsz <<= 1;
-
-			if (*buffer)
-				d = &b[i] - *buffer;
-			else
-				d = 0;
-
-			*buffer = realloc(*buffer, maxsz);
-			if (!*buffer)
+		if (maxsz == 0 || i >= maxsz - 2) {
+			newsz = maxsz ? (maxsz << 1) : GETL_DFL_LEN;
+			if (newsz <= maxsz)
 				return -1;
 
-			b = *buffer + d;
-			maxi = maxsz - d - 2;
-			i = 0;
-			*len = maxsz;
+			tmp = realloc(*buffer, newsz);
+			if (!tmp)
+				return -1;
+
+			*buffer = b = tmp;
+			maxsz = *len = newsz;
 		}
 		b[i++] = c;
 		if (c == '\n')
 			break;
 	}
-	if (c != EOF)
-		b[i] = '\0';
-	return c != EOF ? 0 : -1;
+	if (c == EOF && (i == 0 || ferror(fp)))
+		return -1;
+
+	b[i] = '\0';
+	return 0;
 }
 
 
@@ -1201,11 +1195,11 @@ pfmlib_init_env(void)
 	pfm_cfg.fp = stderr;
 
 	str = getenv("LIBPFM_VERBOSE");
-	if (str && isdigit((int)*str))
+	if (str && isdigit((unsigned char)*str))
 		pfm_cfg.verbose = *str - '0';
 
 	str = getenv("LIBPFM_DEBUG");
-	if (str && isdigit((int)*str))
+	if (str && isdigit((unsigned char)*str))
 		pfm_cfg.debug = *str - '0';
 
 	str = getenv("LIBPFM_DEBUG_STDOUT");
@@ -1215,7 +1209,7 @@ pfmlib_init_env(void)
 	pfm_cfg.forced_pmu = getenv("LIBPFM_FORCE_PMU");
 
 	str = getenv("LIBPFM_ENCODE_INACTIVE");
-	if (str && isdigit((int)*str))
+	if (str && isdigit((unsigned char)*str))
 		pfm_cfg.inactive = *str - '0';
 
 	str = getenv("LIBPFM_DISABLED_PMUS");
@@ -1510,6 +1504,8 @@ pfm_terminate(void)
 {
 	pfmlib_node_t *n;
 	pfmlib_pmu_t *pmu;
+	pfmlib_os_t *os;
+	int o, i;
 
 	if (PFMLIB_INITIALIZED() == 0)
 		return;
@@ -1522,7 +1518,22 @@ pfm_terminate(void)
 			continue;
 		if (pmu->pmu_terminate)
 			pmu->pmu_terminate(pmu);
+		pmu->flags &= ~PFMLIB_PMU_FL_ACTIVE;
 	}
+	pfmlib_for_each_os(o) {
+		os = pfmlib_oses[o];
+		if ((os->flags & PFMLIB_OS_FL_ACTIVATED) && os->terminate)
+			os->terminate(os);
+	}
+
+	for (i = 0; i < PFM_PMU_MAX; i++) {
+		pmu = pfmlib_pmus_map[i];
+		if (!pmu)
+			continue;
+		pmu->flags &= ~(PFMLIB_PMU_FL_ACTIVE | PFMLIB_PMU_FL_INIT);
+		pfmlib_pmus_map[i] = NULL;
+	}
+
 	pfm_cfg.initdone = 0;
 
 	pfmlib_node_init(&pfmlib_active_pmus_list);
@@ -1568,9 +1579,15 @@ pfmlib_sanitize_event(pfmlib_event_desc_t *d)
 	for(i=0; i < d->nattrs; i++) {
 		for(j=i+1; j < d->nattrs; j++) {
 			ret = pfmlib_same_attr(d, i, j);
-			if (ret == 1)
+			if (ret == 1) {
 				pfmlib_compact_attrs(d, j);
-			else if (ret == -1)
+				/*
+				 * compact() shifts j+1 into j
+				 * so compensate on j so the
+				 * new element can be checked
+				 */
+				j--;
+			} else if (ret == -1)
 				return PFM_ERR_ATTR_SET;
 		}
 	}
@@ -1604,7 +1621,7 @@ pfmlib_parse_event_attr(char *str, pfmlib_event_desc_t *d)
 		/*
 		 * check for raw umasks in hexdecimal only
 		 */
-		if (*s == '0' && tolower(*(s+1)) == 'x') {
+		if (*s == '0' && tolower((unsigned char)*(s+1)) == 'x') {
 			char *endptr = NULL;
 
 			/* can only have one raw umask */
@@ -1682,6 +1699,12 @@ found_attr:
 			s = p;
 			continue;
 		}
+		if (d->nattrs >= PFMLIB_MAX_ATTRS) {
+			DPRINT("too many attributes\n");
+			ret = PFM_ERR_TOOMANY;
+			goto error;
+		}
+
 		/*
 		 * we tolerate missing value for boolean attributes.
 		 * Presence of the attribute is equivalent to
@@ -1704,11 +1727,6 @@ handle_bool:
 			ret = PFM_ERR_ATTR_VAL;
 			if (!strlen(s))
 				goto error;
-			if (d->nattrs == PFMLIB_MAX_ATTRS) {
-				DPRINT("too many attributes\n");
-				ret = PFM_ERR_TOOMANY;
-				goto error;
-			}
 
 			endptr = NULL;
 			switch(type) {
@@ -1716,11 +1734,11 @@ handle_bool:
 				if (strlen(s) > 1)
 					goto error;
 
-				if (tolower((int)*s) == 'y'
-				    || tolower((int)*s) == 't' || *s == '1')
+				if (tolower((unsigned char)*s) == 'y'
+				    || tolower((unsigned char)*s) == 't' || *s == '1')
 					d->attrs[d->nattrs].ival = 1;
-				else if (tolower((int)*s) == 'n'
-					 || tolower((int)*s) == 'f' || *s == '0')
+				else if (tolower((unsigned char)*s) == 'n'
+					 || tolower((unsigned char)*s) == 'f' || *s == '0')
 					d->attrs[d->nattrs].ival = 0;
 				else
 					goto error;
@@ -1799,7 +1817,7 @@ pfmlib_build_event_pattrs(pfmlib_event_desc_t  *e)
 		}
 	}
 	for (i = 0; i < e->npattrs; i++)
-		DPRINT("%d %d %d %d %d %s\n", e->event, i, e->pattrs[i].type, e->pattrs[i].ctrl, e->pattrs[i].idx, e->pattrs[i].name);
+		DPRINT("%d %d %d %d %"PRIu64" %s\n", e->event, i, e->pattrs[i].type, e->pattrs[i].ctrl, e->pattrs[i].idx, e->pattrs[i].name);
 
 	return PFM_SUCCESS;
 error:
@@ -1893,8 +1911,7 @@ pfmlib_parse_event(const char *event, pfmlib_event_desc_t *d)
 	/*
 	 * support only one event at a time.
 	 */
-	p = strpbrk(event, PFMLIB_EVENT_DELIM);
-	if (p)
+	if (strpbrk(event, PFMLIB_EVENT_DELIM))
 		return PFM_ERR_INVAL;
 	/*
 	 * create copy because string is const
@@ -1988,9 +2005,9 @@ found:
 	for (i = 0; i < d->nattrs; i++) {
 		pfmlib_event_attr_info_t *a = attr(d, i);
 		if (a->type != PFM_ATTR_RAW_UMASK)
-			DPRINT("%d %d %d %s\n", d->event, i, a->idx, d->pattrs[d->attrs[i].id].name);
+			DPRINT("%d %d %"PRIu64" %s\n", d->event, i, a->idx, d->pattrs[d->attrs[i].id].name);
 		else
-			DPRINT("%d %d RAW_UMASK (0x%x)\n", d->event, i, a->idx);
+			DPRINT("%d %d RAW_UMASK (0x%"PRIx64")\n", d->event, i, a->idx);
 	}
 error:
 	free(str);
@@ -2605,7 +2622,7 @@ pfmlib_raw_pmu_encode(void *this, const char *str, int dfl_plm, void *data)
 	pfmlib_pmu_t *pmu;
 	pfmlib_event_desc_t e;
 	size_t sz = sizeof(arg);
-	int ret, i;
+	int ret, i, alloc_codes = 0;
 
 	sz = pfmlib_check_struct(uarg, uarg->size, PFM_RAW_ENCODE_ABI0, sz);
 	if (!sz)
@@ -2647,10 +2664,11 @@ pfmlib_raw_pmu_encode(void *this, const char *str, int dfl_plm, void *data)
 		ret = PFM_ERR_NOMEM;
 		arg.codes = malloc(sizeof(uint64_t) * e.count);
 		if (!arg.codes)
-			goto error_fstr;
+			goto error;
+		alloc_codes = 1;
 	} else if (arg.count < e.count) {
 		ret = PFM_ERR_TOOSMALL;
-		goto error_fstr;
+		goto error;
 	}
 
 	arg.count = e.count;
@@ -2660,8 +2678,11 @@ pfmlib_raw_pmu_encode(void *this, const char *str, int dfl_plm, void *data)
 
 	if (arg.fstr) {
 		ret = pfmlib_build_fstr(&e, arg.fstr);
-		if (ret != PFM_SUCCESS)
+		if (ret != PFM_SUCCESS) {
+			if (alloc_codes)
+				free(arg.codes);
 			goto error;
+		}
 	}
 
 	ret = PFM_SUCCESS;
@@ -2669,9 +2690,6 @@ pfmlib_raw_pmu_encode(void *this, const char *str, int dfl_plm, void *data)
 	/* copy out results */
 	memcpy(uarg, &arg, sz);
 
-error_fstr:
-	if (ret != PFM_SUCCESS)
-		free(arg.fstr);
 error:
 	/*
 	 * release resources allocated for event

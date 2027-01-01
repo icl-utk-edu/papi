@@ -183,12 +183,14 @@ static perf_event_t *
 perf_table_clone(void)
 {
 	perf_event_t *addr;
+	int new_count;
 
-	perf_pe_count = perf_nevents + PERF_ALLOC_EVENT_COUNT;
+	new_count = perf_nevents + PERF_ALLOC_EVENT_COUNT;
 
-	addr = calloc(perf_pe_count, sizeof(perf_event_t));
+	addr = calloc(new_count, sizeof(perf_event_t));
 	if (addr) {
 		memcpy(addr, perf_static_events, perf_nevents * sizeof(perf_event_t));
+		perf_pe_count = new_count;
 		perf_pe_free = addr + perf_nevents;
 		perf_pe_end = perf_pe_free + PERF_ALLOC_EVENT_COUNT;
 		perf_pe = addr;
@@ -228,8 +230,6 @@ retry:
 	if (perf_pe_free < perf_pe_end)
 		return perf_pe_free++;
 
-	perf_pe_count += PERF_ALLOC_EVENT_COUNT;
-	
 	/*
 	 * compute number of free events left
 	 * before realloc() to avoid compiler warning (use-after-free)
@@ -237,13 +237,15 @@ retry:
 	 * dereferencing the perf_pe after realloc when it may be stale
 	 * in case the memory was moved.
 	 */
-	num_free = perf_pe_free - perf_pe;
+	num_free = perf_pe ? (size_t)(perf_pe_free - perf_pe) : 0;
 
-	new_pe = realloc(perf_pe, perf_pe_count * sizeof(perf_event_t));
-	if (!new_pe) 
+	new_pe = realloc(perf_pe, (perf_pe_count + PERF_ALLOC_EVENT_COUNT) * sizeof(perf_event_t));
+	if (!new_pe)
 		return NULL;
-	
+
+	perf_pe_count += PERF_ALLOC_EVENT_COUNT;
 	perf_pe_free = new_pe + num_free;
+	memset(perf_pe_free, 0, PERF_ALLOC_EVENT_COUNT * sizeof(perf_event_t));
 	perf_pe_end = perf_pe_free + PERF_ALLOC_EVENT_COUNT;
 	perf_pe = new_pe;
 
@@ -333,8 +335,6 @@ retry:
 	if (perf_um_free < perf_um_end)
 		return perf_um_free++;
 
-	perf_um_count += PERF_ALLOC_UMASK_COUNT;
-
 	/*
 	 * compute number of free unmasks left
 	 * before realloc() to avoid compiler warning (use-after-free)
@@ -342,12 +342,14 @@ retry:
 	 * dereferencing the perf_um after realloc when it may be stale
 	 * in case the memory was moved.
 	 */
-	num_free = perf_um_free - perf_um;
-	new_um = realloc(perf_um, perf_um_count * sizeof(*new_um));
-	if (!new_um) 
+	num_free = perf_um ? (size_t)(perf_um_free - perf_um) : 0;
+	new_um = realloc(perf_um, (perf_um_count + PERF_ALLOC_UMASK_COUNT) * sizeof(*new_um));
+	if (!new_um)
 		return NULL;
-	
+
+	perf_um_count += PERF_ALLOC_UMASK_COUNT;
 	perf_um_free = new_um + num_free;
+	memset(perf_um_free, 0, PERF_ALLOC_UMASK_COUNT * sizeof(*new_um));
 	perf_um_end = perf_um_free + PERF_ALLOC_UMASK_COUNT;
 	perf_um = new_um;
 
@@ -369,7 +371,8 @@ gen_tracepoint_table(void)
 	char idpath[MAXPATHLEN];
 	char id_str[32];
 	uint64_t id;
-	int fd, err;
+	int fd, err, j;
+	ssize_t rret;
 	int POTENTIALLY_UNUSED dir1_fd;
 	int POTENTIALLY_UNUSED dir2_fd;
 	int reuse_event = 0;
@@ -381,8 +384,9 @@ gen_tracepoint_table(void)
 	if (err == -1)
 		return;
 
-	strncat(debugfs_mnt, "/tracing/events", MAXPATHLEN-1);
-	debugfs_mnt[MAXPATHLEN-1]= '\0';
+	if (strlen(debugfs_mnt) + sizeof("/tracing/events") > MAXPATHLEN)
+		return;
+	strcat(debugfs_mnt, "/tracing/events");
 
 #ifdef HAS_OPENAT
 	dir1_fd = open(debugfs_mnt, O_DIRECTORY);
@@ -390,6 +394,10 @@ gen_tracepoint_table(void)
 		return;
 
 	dir1 = fdopendir(dir1_fd);
+	if (!dir1) {
+		close(dir1_fd);
+		return;
+	}
 #else
 	dir1 = opendir(debugfs_mnt);
 	if (!dir1)
@@ -397,7 +405,7 @@ gen_tracepoint_table(void)
 #endif
 
 	err = 0;
-	while((d1 = readdir(dir1)) && err >= 0) {
+	while((d1 = readdir(dir1))) {
 
 		if (!strcmp(d1->d_name, "."))
 			continue;
@@ -412,8 +420,10 @@ gen_tracepoint_table(void)
 			continue;
 
 		dir2 = fdopendir(dir2_fd);
-		if (!dir2)
+		if (!dir2) {
+			close(dir2_fd);
 			continue;
+		}
 #else
 		retlen = snprintf(d2path, MAXPATHLEN, "%s/%s", debugfs_mnt, d1->d_name);
 		/* ensure generated d2path string is valid */
@@ -425,7 +435,6 @@ gen_tracepoint_table(void)
 		if (!dir2)
 			continue;
 #endif
-		dir2_fd = dirfd(dir2);
 
 		/*
  		 * if a subdir did not fit our expected
@@ -435,16 +444,15 @@ gen_tracepoint_table(void)
 		if (!reuse_event)
 			p = perf_table_alloc_event();
 
-		if (!p)
-			break;
-
-		if (p)
-			p->name = tracepoint_name = strdup(d1->d_name);
-
-		if (!(p && p->name)) {
+		if (!p) {
 			closedir(dir2);
-			err = -1;
-			continue;
+			break;
+		}
+
+		p->name = tracepoint_name = strdup(d1->d_name);
+		if (!p->name) {
+			closedir(dir2);
+			break;
 		}
 
 		p->desc = "tracepoint";
@@ -455,7 +463,6 @@ gen_tracepoint_table(void)
 		p->ngrp = 1;
 
 		numasks = 0;
-		reuse_event = 0;
 
 		while((d2 = readdir(dir2))) {
 			if (!strcmp(d2->d_name, "."))
@@ -482,27 +489,27 @@ gen_tracepoint_table(void)
 			if (fd == -1)
 				continue;
 
-			err = read(fd, id_str, sizeof(id_str));
+			rret = read(fd, id_str, sizeof(id_str) - 1);
 
 			close(fd);
 
-			if (err < 0)
+			if (rret <= 0)
 				continue;
 
+			id_str[rret] = '\0';
 			id = strtoull(id_str, NULL, 0);
 
 			if (numasks < PERF_MAX_UMASKS)
 				um = p->umasks+numasks;
-			else {
+			else
 				um = perf_table_alloc_umask();
-				if (numasks == PERF_MAX_UMASKS)
-					p->umask_ovfl_idx = perf_get_ovfl_umask_idx(um);
-			}
 
 			if (!um) {
 				err = -1;
 				break;
 			}
+			if (numasks == PERF_MAX_UMASKS)
+				p->umask_ovfl_idx = perf_get_ovfl_umask_idx(um);
 
 			/*
 			 * tracepoint have no event codes
@@ -528,19 +535,24 @@ gen_tracepoint_table(void)
 		/*
 		 * directory was not pointing
 		 * to a tree structure we know about
+		 * or an error occurred while populating umasks
 		 */
-		if (!numasks) {
+		if (!numasks || err < 0) {
+			/* overflow umasks in perf_um are freed by pfm_perf_terminate() */
+			for (j = 0; j < numasks && j < PERF_MAX_UMASKS; j++) {
+				free((void *)p->umasks[j].uname);
+				p->umasks[j].uname = NULL;
+			}
 			free(tracepoint_name);
+			p->name = NULL;
+			p->numasks = 0;
+			if (err < 0)
+				break;
 			reuse_event = 1;
 			continue;
 		}
 
-		/*
- 		 * update total number of events
- 		 * only when no error is reported
- 		 */
-		if (err >= 0)
-			perf_nevents++;
+		perf_nevents++;
 		reuse_event = 0;
 	}
 	closedir(dir1);
@@ -673,6 +685,10 @@ pfm_perf_add_defaults(pfmlib_event_desc_t *e, unsigned int msk, uint64_t *umask)
 				continue;
 
 			if (um->uflags & PERF_FL_DEFAULT) {
+				if (k >= PFMLIB_MAX_ATTRS) {
+					DPRINT("too many attributes\n");
+					return PFM_ERR_TOOMANY;
+				}
 				DPRINT("added default %s for group %d\n", um->uname, i);
 
 				*umask |= um->uid;
@@ -947,7 +963,9 @@ pfm_perf_terminate(void *this)
 	 */
 	if (perf_pe_allocated()) {
 		free(perf_pe);
-		perf_pe = perf_pe_free = perf_pe_end = NULL;
+		perf_pe = perf_static_events;
+		perf_pe_free = perf_pe_end = NULL;
+		perf_event_support.pme_count = PME_PERF_EVENT_COUNT;
 	}
 
 	if (perf_um) {
@@ -963,6 +981,7 @@ pfm_perf_terminate(void *this)
 		perf_um_free = NULL;
 #ifndef CONFIG_PFMLIB_NOTRACEPOINT
 		perf_um_end = NULL;
+		perf_um_count = 0;
 #endif
 	}
 }

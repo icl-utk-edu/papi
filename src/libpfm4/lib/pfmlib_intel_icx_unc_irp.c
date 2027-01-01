@@ -40,7 +40,7 @@ display_irp(void *this, pfmlib_event_desc_t *e, void *val)
 	pfm_snbep_unc_reg_t *reg = val;
 
 	__pfm_vbprintf("[UNC_IRP=0x%"PRIx64" event=0x%x umask=0x%x en=%d "
-		       "inv=%d edge=%d thres=%d fc_mask=%d ch_mask=%d] %s\n",
+		       "inv=%d edge=%d thres=%d] %s\n",
 			reg->val,
 			reg->com.unc_event,
 			reg->com.unc_umask,

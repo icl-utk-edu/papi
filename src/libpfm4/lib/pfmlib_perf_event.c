@@ -142,6 +142,9 @@ pfmlib_perf_event_encode(void *this, const char *str, int dfl_plm, void *data)
 	if (!sz)
 		return PFM_ERR_INVAL;
 
+	if (!uarg->attr)
+		return PFM_ERR_INVAL;
+
 	/* copy input */
 	memcpy(&arg, uarg, sz);
 
@@ -160,6 +163,8 @@ pfmlib_perf_event_encode(void *this, const char *str, int dfl_plm, void *data)
 
 	if (orig_sz == 0)
 		asz = PERF_ATTR_SIZE_VER0;
+	else if (orig_sz < PERF_ATTR_SIZE_VER0)
+		return PFM_ERR_INVAL;
 	else
 		asz = min(sizeof(*attr), orig_sz);
 
@@ -175,7 +180,7 @@ pfmlib_perf_event_encode(void *this, const char *str, int dfl_plm, void *data)
 	/* useful for debugging */
 	if (asz != sizeof(*attr))
 		__pfm_vbprintf("warning: mismatch attr struct size "
-			       "user=%d libpfm=%zu\n", asz, sizeof(*attr));
+			       "user=%zu libpfm=%zu\n", asz, sizeof(*attr));
 
 	memset(&e, 0, sizeof(e));
 
@@ -266,11 +271,13 @@ pfmlib_perf_event_encode(void *this, const char *str, int dfl_plm, void *data)
 				attr->exclusive = 1;
 			break;
 		case PERF_ATTR_MG:
-			vmx_plm |= PFM_PLM3;
+			if (ival)
+				vmx_plm |= PFM_PLM3;
 			has_vmx_plm = 1;
 			break;
 		case PERF_ATTR_MH:
-			vmx_plm |= PFM_PLM0;
+			if (ival)
+				vmx_plm |= PFM_PLM0;
 			has_vmx_plm = 1;
 			break;
 		case PERF_ATTR_CPU:
@@ -347,13 +354,15 @@ pfmlib_perf_event_encode(void *this, const char *str, int dfl_plm, void *data)
 
 	/*
 	 * fstr not requested, stop here
-	 * or no_mods set
 	 */
 	ret = PFM_SUCCESS;
-	if (!arg.fstr || no_mods) {
+	if (!arg.fstr) {
 		memcpy(uarg, &arg, sz);
 		goto done;
 	}
+
+	if (no_mods)
+		goto build_fstr;
 
 	for (i=0; i < e.npattrs; i++) {
 		int idx;
@@ -364,37 +373,39 @@ pfmlib_perf_event_encode(void *this, const char *str, int dfl_plm, void *data)
 		idx = e.pattrs[i].idx;
 		switch (idx) {
 		case PERF_ATTR_K:
-			evt_strcat(e.fstr, ":%s=%lu", perf_event_ext_mods[idx].name, !!(plm & PFM_PLM0));
+			evt_strcat(e.fstr, ":%s=%d", perf_event_ext_mods[idx].name, !!(plm & PFM_PLM0));
 			break;
 		case PERF_ATTR_U:
-			evt_strcat(e.fstr, ":%s=%lu", perf_event_ext_mods[idx].name, !!(plm & PFM_PLM3));
+			evt_strcat(e.fstr, ":%s=%d", perf_event_ext_mods[idx].name, !!(plm & PFM_PLM3));
 			break;
 		case PERF_ATTR_H:
-			evt_strcat(e.fstr, ":%s=%lu", perf_event_ext_mods[idx].name, !!(plm & PFM_PLMH));
+			evt_strcat(e.fstr, ":%s=%d", perf_event_ext_mods[idx].name, !!(plm & PFM_PLMH));
 			break;
 		case PERF_ATTR_PR:
 		case PERF_ATTR_HWS:
 			evt_strcat(e.fstr, ":%s=%d", perf_event_ext_mods[idx].name, attr->precise_ip);
 			break;
 		case PERF_ATTR_PE:
+			if (!attr->freq && attr->sample_period)
+				evt_strcat(e.fstr, ":%s=%"PRIu64, perf_event_ext_mods[idx].name, attr->sample_period);
+			break;
 		case PERF_ATTR_FR:
-			if (attr->freq && attr->sample_period)
-				evt_strcat(e.fstr, ":%s=%"PRIu64, perf_event_ext_mods[idx].name, attr->sample_period);
-			else if (attr->sample_period)
-				evt_strcat(e.fstr, ":%s=%"PRIu64, perf_event_ext_mods[idx].name, attr->sample_period);
+			if (attr->freq && attr->sample_freq)
+				evt_strcat(e.fstr, ":%s=%"PRIu64, perf_event_ext_mods[idx].name, attr->sample_freq);
 			break;
 		case PERF_ATTR_MG:
-			evt_strcat(e.fstr, ":%s=%lu", perf_event_ext_mods[idx].name, !attr->exclude_guest);
+			evt_strcat(e.fstr, ":%s=%d", perf_event_ext_mods[idx].name, !attr->exclude_guest);
 			break;
 		case PERF_ATTR_MH:
-			evt_strcat(e.fstr, ":%s=%lu", perf_event_ext_mods[idx].name, !attr->exclude_host);
+			evt_strcat(e.fstr, ":%s=%d", perf_event_ext_mods[idx].name, !attr->exclude_host);
 			break;
 		case PERF_ATTR_EX:
-			evt_strcat(e.fstr, ":%s=%lu", perf_event_ext_mods[idx].name, attr->exclusive);
+			evt_strcat(e.fstr, ":%s=%d", perf_event_ext_mods[idx].name, attr->exclusive);
 			break;
 		}
 	}
 
+build_fstr:
 	ret = pfmlib_build_fstr(&e, arg.fstr);
 	if (ret == PFM_SUCCESS)
 		memcpy(uarg, &arg, sz);
@@ -537,6 +548,36 @@ filter_pmu_dir(const struct dirent *d)
 	return !access(fn, F_OK);
 }
 
+static void
+free_dir_list(struct dirent **dir_list, int n)
+{
+	int i;
+
+	if (!dir_list)
+		return;
+
+	for (i = 0; i < n; i++)
+		free(dir_list[i]);
+
+	free(dir_list);
+}
+
+static void
+pfm_free_sysfs_pmu_cache(void)
+{
+	int i;
+
+	if (!sysfs_pmus)
+		return;
+
+	for (i = 0; i < sysfs_npmus; i++)
+		free(sysfs_pmus[i].name);
+
+	free(sysfs_pmus);
+	sysfs_pmus = NULL;
+	sysfs_npmus = 0;
+}
+
 /*
  * build a cache of PMUs available via sysfs
  * to speedup lookup later on
@@ -553,38 +594,46 @@ pfm_init_sysfs_pmu_cache(void)
 		return PFM_SUCCESS;
 
 	n = scandir(SYSFS_PMU_DEVICES_DIR, &dir_list, filter_pmu_dir, NULL);
-	if (n == 0) {
-		free(dir_list);
+	if (n <= 0) {
+		if (n == 0)
+			free_dir_list(dir_list, 0);
 		return PFM_ERR_NOTSUPP;
 	}
 
-	sysfs_pmus = (sysfs_pmu_entry_t *)malloc(n * sizeof(sysfs_pmu_entry_t));
-	if (!sysfs_pmus)
+	sysfs_pmus = calloc(n, sizeof(sysfs_pmu_entry_t));
+	if (!sysfs_pmus) {
+		free_dir_list(dir_list, n);
 		return PFM_ERR_NOMEM;
+	}
 
 	/*
 	 * cache perf_event PMU name and type (attr.type)
 	 */
 	for (i = j = 0; i < n; i++) {
-		sysfs_pmus[j].name = dir_list[i]->d_name;
-
-		ret = pfmlib_perf_find_pmu_type_by_name(sysfs_pmus[i].name, &type);
+		ret = pfmlib_perf_find_pmu_type_by_name(dir_list[i]->d_name, &type);
 		/* skip PMU if cannot get the type */
 		if (ret != PFM_SUCCESS) {
-			DPRINT("sysfs_pmus[%d]=%s failed to get PMU type from sysfs\n", j, sysfs_pmus[i].name);
+			DPRINT("sysfs_pmus[%d]=%s failed to get PMU type from sysfs\n", j, dir_list[i]->d_name);
 			continue;
 		}
 
+		sysfs_pmus[j].name = strdup(dir_list[i]->d_name);
+		if (!sysfs_pmus[j].name) {
+			free_dir_list(dir_list, n);
+			sysfs_npmus = j;
+			pfm_free_sysfs_pmu_cache();
+			return PFM_ERR_NOMEM;
+		}
 		sysfs_pmus[j].type = type;
 
-		DPRINT("sysf_pmus[%d]=%s type=%d\n", j, sysfs_pmus[i].name, sysfs_pmus[i].type);
+		DPRINT("sysfs_pmus[%d]=%s type=%d\n", j, sysfs_pmus[j].name, sysfs_pmus[j].type);
 
 		j++;
 	}
 
 	sysfs_npmus = j;
 
-	free(dir_list);
+	free_dir_list(dir_list, n);
 
 	return PFM_SUCCESS;
 }
@@ -596,6 +645,12 @@ pfm_perf_event_os_detect(void *this)
 		return PFM_ERR_NOTSUPP;
 
 	return pfm_init_sysfs_pmu_cache();
+}
+
+static void
+pfm_perf_event_os_terminate(void *this)
+{
+	pfm_free_sysfs_pmu_cache();
 }
 
 static int
@@ -679,6 +734,7 @@ pfmlib_os_t pfmlib_os_perf={
 	.id = PFM_OS_PERF_EVENT,
 	.atdesc = perf_event_mods,
 	.detect = pfm_perf_event_os_detect,
+	.terminate = pfm_perf_event_os_terminate,
 	.get_os_attr_info = perf_get_os_attr_info,
 	.get_os_nattrs = perf_get_os_nattrs,
 	.encode = pfmlib_perf_event_encode,
@@ -689,6 +745,7 @@ pfmlib_os_t pfmlib_os_perf_ext={
 	.id = PFM_OS_PERF_EVENT_EXT,
 	.atdesc = perf_event_ext_mods,
 	.detect = pfm_perf_event_os_detect,
+	.terminate = pfm_perf_event_os_terminate,
 	.get_os_attr_info = perf_get_os_attr_info,
 	.get_os_nattrs = perf_get_os_nattrs,
 	.encode = pfmlib_perf_event_encode,
