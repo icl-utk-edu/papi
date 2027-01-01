@@ -6819,6 +6819,149 @@ if test "x$rocm_version_value" != "x"; then
     fi
 fi
 
+rebuild_path_to_nvcc() {
+    input_path="$1"
+
+    nvcc_subpath="bin/nvcc"
+    spliced_path=
+    while  "$spliced_path" != "/"
+    do
+        spliced_path=$(dirname "$input_path")
+         -x "$spliced_path/$nvcc_subpath"  && { echo "$spliced_path/$nvcc_subpath"; break; }
+        input_path="$spliced_path"
+    done
+}
+
+get_nvcc_version() {
+    path_to_bin_nvcc=$1
+    # Path to NVCC is valid.
+    if test -x "$path_to_bin_nvcc"; then
+        # Get NVCC version.
+        nvcc_version=$("$path_to_bin_nvcc" --version | grep -oP 'release\K.*' | sed 's/,//' | awk '{print $1}')
+
+        # Get the major and minor versions.
+        nvcc_major=$(echo "$nvcc_version" | cut -d "." -f 1)
+        nvcc_minor=$(echo "$nvcc_version" | cut -d "." -f 2)
+
+        # Convert major and minor versions to the format: (1000 * major + 10 * minor).
+        echo $(( nvcc_major * 1000 + nvcc_minor * 10 ))
+    # Path to NVCC is not valid.
+    else
+        echo ""
+    fi
+}
+
+determine_cuda_component_to_configure() {
+    # Handle the cuda_range component environment variables.
+    ## Option 1: A user has set PAPI_CUDA_RANGE_ROOT in the environment.
+    if test -e "${PAPI_CUDA_RANGE_ROOT}"; then
+        cuda_range_nvcc_version=$(get_nvcc_version "${PAPI_CUDA_RANGE_ROOT}/bin/nvcc")
+    fi
+    ## Option 2: A user did not set PAPI_CUDA_RANGE_ROOT in the environment.
+    ##           Fallback to the cuda_range component library specific environment variables.
+    if test -z cuda_range_nvcc_version; then
+        cuda_range_so_environment_variables="PAPI_CUDA_RANGE_RUNTIME PAPI_CUDA_RANGE_CUPTI"
+        for env in $cuda_range_so_environment_variables; do
+            if test -e "$(printenv "$env")"; then
+                cuda_range_nvcc_version=$(get_nvcc_version "$(rebuild_path_to_nvcc "$(printenv "$env")")")
+            fi
+        done
+    fi
+    ## Short circuit -- configure cuda_range component.
+    if test -n "$cuda_range_nvcc_version" &&
+       test $cuda_range_nvcc_version -ge 12060; then
+       echo "cuda_range|Detected a Cuda Toolkit >= 12.6.0; therefore, proceeding to configure the cuda_range component. See either components/cuda/README.md or components/cuda_range/README.md for more details."
+       return
+    fi
+
+    # Handle the cuda component environment variables.
+    ## Option 1: A user has set PAPI_CUDA_ROOT in the environment.
+    if test -e "${PAPI_CUDA_ROOT}"; then
+        cuda_nvcc_version=$(get_nvcc_version "${PAPI_CUDA_ROOT}/bin/nvcc")
+    fi
+    ## Option 2: A user did not set PAPI_CUDA_ROOT in the environment.
+    ##           Fallback to the cuda component library  specific environment
+    ##           variables.
+    if test -z "$cuda_nvcc_version"; then
+        cuda_so_environment_variables="PAPI_CUDA_RUNTIME PAPI_CUDA_CUPTI"
+        for env in $cuda_so_environment_variables; do
+            if test -e "$(printenv "$env")"; then
+                cuda_nvcc_version=$(get_nvcc_version "$(rebuild_path_to_nvcc "$(printenv "$env")")")
+            fi
+        done
+    fi
+    ## Short circut -- configure cuda component.
+    if test -n "$cuda_nvcc_version" &&
+       test $cuda_nvcc_version -ge 11030; then
+       echo "cuda|Detected Cuda Toolkit < 12.6.0; therefore, proceeding to configure the cuda component. See either components/cuda/README.md or components/cuda_range/README.md for more details."
+       return
+    fi
+
+    # Neither the cuda or cuda_range environment variables produced a valid path
+    # to /bin/nvcc. Therefore, search PATH as a last ditch effort.
+    if test -z "$cuda_nvcc_version" && test -z "$cuda_range_nvccc_version"; then
+        (IFS=:
+            for path in ${PATH}; do
+                case "$path" in
+                    *cuda*)
+                    configure=""
+                    message="Unable to detect Cuda Toolkit version. Neither the cuda or cuda_range component will be built. See components/cuda/README.md and components/cuda_range/README.md for more details."
+                    if test -x "$path/nvcc"; then
+                        cuda_nvcc_version_path=$(get_nvcc_version "$path/nvcc")
+                        if test $cuda_nvcc_version_path -ge 12060; then
+                            configure="cuda_range"
+                            message="Detected a Cuda Toolkit >= 12.6.0 using PATH; therefore, proceeding to configure the cuda_range component. See either components/cuda/README.md or components/cuda_range/README.md for more details."
+                            break
+                        elif test $cuda_nvcc_version_path -ge 11030; then
+                            configure="cuda"
+                            message="Detected a Cuda Toolkit < 12.6.0" using PATH; therefore, proceeding to configure the cuda component. See either components/cuda/README.md or components/cuda_range/README.md for more details.
+                            break
+                        else
+                            continue
+                        fi
+                    fi
+                    ;;
+                esac
+            done
+            echo "$configure|$message"
+        )
+    fi
+}
+
+cuda_found=0
+cuda_range_found=0
+for comp in $components; do
+  # Check for the cuda component.
+  if test "x$comp" = "xcuda"; then
+    cuda_found=1
+  elif test "x$comp" = "xcuda_range"; then
+    cuda_range_found=1
+  fi
+done
+
+if test $cuda_found -eq 1 && test $cuda_range_found -eq 1; then
+    warn_cuda_and_cuda_range_components_configured="The cuda and cuda_range components cannot be configured together."
+    old_ifs=$IFS
+    IFS="|"
+    set -- $(determine_cuda_component_to_configure)
+    selected_cuda_component="$1"
+    selected_cuda_component_message="$2"
+    IFS=$old_ifs
+
+    filtered_components=""
+    for comp in $components
+    do
+        if test "$comp" = "cuda_range" && test "$selected_cuda_component" = "cuda"; then
+            continue
+        fi
+        if test "$comp" = "cuda" && test "$selected_cuda_component" = "cuda_range"; then
+            continue
+        fi
+        filtered_components="$filtered_components $comp"
+    done
+    components=`echo $filtered_components`
+fi
+
 if test "x$enable_sysdetect" = "xyes" && test "x$perf_events" != "xno"; then :
   components="$components sysdetect"
 fi
@@ -7065,7 +7208,7 @@ for comp in $components; do
   fi
 
   # check for intel_gpu or rocp_sdk component to determine if we need -lstdc++ in LDFLAGS
-  if (test "x$comp" = "xintel_gpu" || test "x$comp" = "xrocp_sdk"); then
+  if (test "x$comp" = "xintel_gpu" || test "x$comp" = "xrocp_sdk" || test "x$comp" = "xcuda_range"); then
     LDFLAGS="$LDFLAGS -lstdc++ -pthread"
   fi
 
@@ -8515,6 +8658,15 @@ if test -n "$ac_unrecognized_opts" && test "$enable_option_checking" != no; then
 $as_echo "$as_me: WARNING: unrecognized options: $ac_unrecognized_opts" >&2;}
 fi
 
+
+if test "x$warn_cuda_and_cuda_range_components_configured" != "x"; then
+    { $as_echo "$as_me:${as_lineno-$LINENO}: WARNING: $warn_cuda_and_cuda_range_components_configured" >&5
+$as_echo "$as_me: WARNING: $warn_cuda_and_cuda_range_components_configured" >&2;}
+    if test "x$selected_cuda_component_message" != "x"; then
+        { $as_echo "$as_me:${as_lineno-$LINENO}: WARNING: $selected_cuda_component_message" >&5
+$as_echo "$as_me: WARNING: $selected_cuda_component_message" >&2;}
+    fi
+fi
 
 if test "x$warn_inconsistent_rocm" != "x"; then
   { $as_echo "$as_me:${as_lineno-$LINENO}: WARNING: $warn_inconsistent_rocm" >&5
