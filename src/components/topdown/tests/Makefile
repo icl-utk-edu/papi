@@ -4,7 +4,7 @@ include ../../Makefile_comp_tests.target
 %.o:%.c
 	$(CC) $(CFLAGS) $(OPTFLAGS) $(INCLUDE) -c -o $@ $<
 
-TESTS = topdown_basic topdown_L1 topdown_L2
+TESTS = topdown_basic topdown_L1 topdown_L2 topdown_read_reset
 
 topdown_tests: $(TESTS)
 
@@ -16,6 +16,9 @@ topdown_L1: topdown_L1.o $(UTILOBJS) $(PAPILIB)
 
 topdown_L2: topdown_L2.o $(UTILOBJS) $(PAPILIB)
 	$(CC) $(CFLAGS) $(INCLUDE) -o topdown_L2 topdown_L2.o $(UTILOBJS) $(PAPILIB) $(LDFLAGS) 
+
+topdown_read_reset: topdown_read_reset.o $(UTILOBJS) $(PAPILIB)
+	$(CC) $(CFLAGS) $(INCLUDE) -o topdown_read_reset topdown_read_reset.o $(UTILOBJS) $(PAPILIB) $(LDFLAGS)
 
 
 clean:
